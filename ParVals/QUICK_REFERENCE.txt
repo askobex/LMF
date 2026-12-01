@@ -1,0 +1,117 @@
+# Quick Reference: Using Oxidation-State-Specific Parameters
+
+## Problem You're Solving
+✓ Hartree-Fock F and G parameters depend on oxidation state  
+✓ Can't use the same ParVals file for d⁵, d⁴, and d³ configurations  
+✓ Need separate parameters for each oxidation state
+
+## Solution: Separate Parameter Files
+
+### Directory Structure
+```
+LMF/ParVals/
+├── ParVals_ion25_oxy2.txt  ← Mn²⁺
+├── ParVals_ion25_oxy3.txt  ← Mn³⁺ (NEW)
+└── ParVals_ion25_oxy4.txt  ← Mn⁴⁺ (NEW)
+```
+
+### In Your Lua Script
+
+**Before (doesn't work for multiple oxidation states):**
+```lua
+pars = ReadParameters()  -- Hardcoded to ParVals.txt (oxy 2)
+```
+
+**After (works for any oxidation state):**
+```lua
+require "load_parvals"
+ion = 25
+oxy = 3  -- Change this to 2, 3, or 4
+pars = load_parvals_by_oxy(ion, oxy)
+```
+
+## Files Created
+
+| File | Purpose |
+|------|---------|
+| `ParVals/ParVals_ion25_oxy2.txt` | Mn²⁺ parameters (d⁵) |
+| `ParVals/ParVals_ion25_oxy3.txt` | Mn³⁺ parameters (d⁴) |
+| `ParVals/ParVals_ion25_oxy4.txt` | Mn⁴⁺ parameters (d³) |
+| `src/QuantyLF/cases/utils/load_parvals.lua` | Utility to load files by oxidation state |
+| `src/QuantyLF/cases/utils/EXAMPLE_oxidation_state_parameters.lua` | Complete example |
+| `ParVals/README.md` | Full documentation |
+
+## How to Add More Oxidation States
+
+1. **Copy an existing file:**
+   ```bash
+   cp ParVals_ion25_oxy2.txt ParVals_ion25_oxy5.txt
+   ```
+
+2. **Update the `oxy` and `nd` values** at the top
+
+3. **Look up parameters in `slater_integrals.lua`** for your ion and oxidation state
+
+4. **Replace the F and G parameters** with values from `slater_integrals.lua`:
+   ```
+   From slater_integrals.lua, ion 25, oxy 5:
+   
+   zeta_3d = 0.052
+   F2dd = 12.416
+   F4dd = 7.820
+   F2pd = 7.658
+   G1pd = 5.776
+   G3pd = 3.288
+   Xzeta_3d = 0.066
+   XF2dd = 13.177
+   XF4dd = 8.299
+   ```
+
+## Example: Run Calculation for Different Oxidation States
+
+```lua
+-- Your case file (e.g., Oh_3d.lua)
+require "load_parvals"
+
+-- Calculate Mn²⁺
+print("\n=== Mn²⁺ ===")
+pars = load_parvals_by_oxy(25, 2)
+-- ... run simulation ...
+
+-- Calculate Mn³⁺
+print("\n=== Mn³⁺ ===")
+pars = load_parvals_by_oxy(25, 3)
+-- ... run simulation ...
+
+-- Calculate Mn⁴⁺
+print("\n=== Mn⁴⁺ ===")
+pars = load_parvals_by_oxy(25, 4)
+-- ... run simulation ...
+```
+
+## Troubleshooting
+
+| Problem | Solution |
+|---------|----------|
+| "Could not find ParVals file" | Check filename matches `ParVals_ionXX_oxyY.txt` format |
+| File not found | Ensure it's in the `ParVals/` directory |
+| Wrong parameters for oxidation state | Verify values match `slater_integrals.lua` |
+| Same result for different oxidation states | Confirm different parameter files are being loaded |
+
+## Technical Details
+
+The function `load_parvals_by_oxy(ion, oxy)` does this:
+
+1. **Constructs filename:** `ParVals_ion25_oxy3.txt`
+2. **Tries to load it:** From the `ParVals/` directory
+3. **Parses parameters:** Reads key-value pairs from the file
+4. **Returns table:** `{nd=4, zeta_3d=0.046, F2dd=11.415, ...}`
+5. **Falls back:** To `ParVals.txt` if the specific file doesn't exist
+
+## Performance Note
+
+Since different oxidation states have different parameters, running the same system in different oxidation states will give different results. This is correct behavior—it's not a bug, it's physics!
+
+---
+
+**For more details, see:** `ParVals/README.md` and `EXAMPLE_oxidation_state_parameters.lua`

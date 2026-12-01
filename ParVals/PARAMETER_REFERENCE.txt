@@ -1,0 +1,400 @@
+# Parameter Reference: Oxidation-State Dependent Values from slater_integrals.lua
+
+This file documents the exact parameter values for each ion and oxidation state.
+Values are taken directly from src/QuantyLF/cases/utils/slater_integrals.lua
+
+Legend:
+  nd           = Number of d electrons
+  zeta_3d      = Spin-orbit coupling of 3d electrons
+  F2dd, F4dd   = d-d Coulomb integrals (initial state)
+  zeta_2p      = Spin-orbit coupling of 2p electrons  
+  F2pd         = p-d Coulomb integral
+  G1pd, G3pd   = p-d exchange integrals
+  Xzeta_3d     = Spin-orbit coupling of 3d electrons (final state)
+  XF2dd, XF4dd = d-d Coulomb integrals (final state)
+
+═══════════════════════════════════════════════════════════════════════════════
+
+ION 29 (COPPER - Cu)
+─────────────────────────────────────────────────────────────────────────────
+
+oxy = 1 (d¹⁰):
+  nd        = 10
+  zeta_3d   = 0.102
+  F2dd      = 12.854
+  F4dd      = 7.980
+  zeta_2p   = 13.498
+  F2pd      = 8.177
+  G1pd      = 6.169
+  G3pd      = 3.510
+  Xzeta_3d  = 0.124
+  XF2dd     = 13.611
+  XF4dd     = 8.457
+
+oxy = 2 (d⁹):
+  nd        = 9
+  zeta_3d   = 0.102
+  F2dd      = 12.854
+  F4dd      = 7.980
+  zeta_2p   = 13.498
+  F2pd      = 8.177
+  G1pd      = 6.169
+  G3pd      = 3.510
+  Xzeta_3d  = 0.124
+  XF2dd     = 13.611
+  XF4dd     = 8.457
+
+oxy = 3 (d⁸):
+  nd        = 8
+  zeta_3d   = 0.102
+  F2dd      = 12.854
+  F4dd      = 7.980
+  zeta_2p   = 13.498
+  F2pd      = 8.177
+  G1pd      = 6.169
+  G3pd      = 3.510
+  Xzeta_3d  = 0.124
+  XF2dd     = 13.611
+  XF4dd     = 8.457
+
+oxy = 4 (d⁷):
+  nd        = 7
+  zeta_3d   = 0.102
+  F2dd      = 12.854
+  F4dd      = 7.980
+  zeta_2p   = 13.498
+  F2pd      = 8.177
+  G1pd      = 6.169
+  G3pd      = 3.510
+  Xzeta_3d  = 0.124
+  XF2dd     = 13.611
+  XF4dd     = 8.457
+
+═══════════════════════════════════════════════════════════════════════════════
+
+ION 28 (NICKEL - Ni)
+─────────────────────────────────────────────────────────────────────────────
+
+oxy = 2 (d⁸):
+  nd        = 8
+  zeta_3d   = 0.083
+  F2dd      = 12.234
+  F4dd      = 7.598
+  zeta_2p   = 11.507
+  F2pd      = 7.721
+  G1pd      = 5.787
+  G3pd      = 3.291
+  Xzeta_3d  = 0.102
+  XF2dd     = 13.005
+  XF4dd     = 8.084
+
+oxy = 3 (d⁷):
+  nd        = 7
+  zeta_3d   = 0.091
+  F2dd      = 13.277
+  F4dd      = 8.295
+  zeta_2p   = 11.506
+  F2pd      = 8.350
+  G1pd      = 6.332
+  G3pd      = 3.603
+  Xzeta_3d  = 0.112
+  XF2dd     = 14.022
+  XF4dd     = 8.764
+
+═══════════════════════════════════════════════════════════════════════════════
+
+ION 27 (COBALT - Co)
+─────────────────────────────────────────────────────────────────────────────
+
+oxy = 2 (d⁷):
+  nd        = 7
+  zeta_3d   = 0.066
+  F2dd      = 11.605
+  F4dd      = 7.209
+  zeta_2p   = 9.746
+  F2pd      = 7.260
+  G1pd      = 5.397
+  G3pd      = 3.069
+  Xzeta_3d  = 0.092
+  XF2dd     = 12.396
+  XF4dd     = 7.708
+
+oxy = 3 (d⁶):
+  nd        = 6
+  zeta_3d   = 0.074
+  F2dd      = 12.663
+  F4dd      = 7.917
+  zeta_2p   = 9.748
+  F2pd      = 7.900
+  G1pd      = 5.961
+  G3pd      = 3.386
+  Xzeta_3d  = 0.082
+  XF2dd     = 13.422
+  XF4dd     = 8.395
+
+═══════════════════════════════════════════════════════════════════════════════
+
+ION 26 (IRON - Fe)
+─────────────────────────────────────────────────────────────────────────────
+
+oxy = 2 (d⁶):
+  nd        = 6
+  zeta_3d   = 0.052
+  F2dd      = 10.966
+  F4dd      = 6.815
+  zeta_2p   = 8.200
+  F2pd      = 6.793
+  G1pd      = 5.004
+  G3pd      = 2.844
+  Xzeta_3d  = 0.067
+  XF2dd     = 11.779
+  XF4dd     = 7.327
+
+oxy = 3 (d⁵):
+  nd        = 5
+  zeta_3d   = 0.059
+  F2dd      = 12.043
+  F4dd      = 7.535
+  zeta_2p   = 8.199
+  F2pd      = 7.446
+  G1pd      = 5.566
+  G3pd      = 3.166
+  Xzeta_3d  = 0.074
+  XF2dd     = 12.818
+  XF4dd     = 8.023
+
+═══════════════════════════════════════════════════════════════════════════════
+
+ION 25 (MANGANESE - Mn)  ← CURRENT FOCUS
+─────────────────────────────────────────────────────────────────────────────
+
+oxy = 2 (d⁵):
+  nd        = 5
+  zeta_3d   = 0.040
+  F2dd      = 10.316
+  F4dd      = 6.414
+  zeta_2p   = 6.846
+  F2pd      = 6.321
+  G1pd      = 4.606
+  G3pd      = 2.618
+  Xzeta_3d  = 0.053
+  XF2dd     = 11.155
+  XF4dd     = 6.943
+  → File: ParVals_ion25_oxy2.txt ✓ CREATED
+
+oxy = 3 (d⁴):
+  nd        = 4
+  zeta_3d   = 0.046
+  F2dd      = 11.415
+  F4dd      = 7.148
+  zeta_2p   = 6.845
+  F2pd      = 6.988
+  G1pd      = 5.179
+  G3pd      = 2.945
+  Xzeta_3d  = 0.059
+  XF2dd     = 12.210
+  XF4dd     = 7.649
+  → File: ParVals_ion25_oxy3.txt ✓ CREATED
+
+oxy = 4 (d³):
+  nd        = 3
+  zeta_3d   = 0.052
+  F2dd      = 12.416
+  F4dd      = 7.820
+  zeta_2p   = 6.845
+  F2pd      = 7.658
+  G1pd      = 5.776
+  G3pd      = 3.288
+  Xzeta_3d  = 0.066
+  XF2dd     = 13.177
+  XF4dd     = 8.299
+  → File: ParVals_ion25_oxy4.txt ✓ CREATED
+
+═══════════════════════════════════════════════════════════════════════════════
+
+ION 24 (CHROMIUM - Cr)
+─────────────────────────────────────────────────────────────────────────────
+
+oxy = 1 (d⁵):
+  nd        = 5
+  zeta_3d   = 0.031
+  F2dd      = 9.520
+  F4dd      = 5.940
+  zeta_2p   = 5.670
+  F2pd      = 5.790
+  G1pd      = 4.160
+  G3pd      = 2.370
+  Xzeta_3d  = 0.041
+  XF2dd     = 10.400
+  XF4dd     = 6.500
+
+oxy = 2 (d⁴):
+  nd        = 4
+  zeta_3d   = 0.030
+  F2dd      = 9.649
+  F4dd      = 6.002
+  zeta_2p   = 5.668
+  F2pd      = 5.841
+  G1pd      = 4.204
+  G3pd      = 2.388
+  Xzeta_3d  = 0.041
+  XF2dd     = 10.522
+  XF4dd     = 6.552
+
+oxy = 3 (d³):
+  nd        = 3
+  zeta_3d   = 0.035
+  F2dd      = 10.777
+  F4dd      = 6.755
+  zeta_2p   = 5.667
+  F2pd      = 6.526
+  G1pd      = 4.788
+  G3pd      = 2.722
+  Xzeta_3d  = 0.047
+  XF2dd     = 11.596
+  XF4dd     = 7.270
+
+═══════════════════════════════════════════════════════════════════════════════
+
+ION 23 (VANADIUM - V)
+─────────────────────────────────────────────────────────────────────────────
+
+oxy = 2 (d³):
+  nd        = 3
+  zeta_3d   = 0.022
+  F2dd      = 8.962
+  F4dd      = 5.577
+  zeta_2p   = 4.650
+  F2pd      = 5.351
+  G1pd      = 3.793
+  G3pd      = 2.154
+  Xzeta_3d  = 0.031
+  XF2dd     = 9.876
+  XF4dd     = 6.153
+
+oxy = 3 (d²):
+  nd        = 2
+  zeta_3d   = 0.022
+  F2dd      = 10.127
+  F4dd      = 6.354
+  zeta_2p   = 4.649
+  F2pd      = 6.057
+  G1pd      = 4.392
+  G3pd      = 2.496
+  Xzeta_3d  = 0.036
+  XF2dd     = 10.974
+  XF4dd     = 6.888
+
+oxy = 4 (d¹):
+  nd        = 1
+  zeta_3d   = 0.031
+  F2dd      = 0.000
+  F4dd      = 0.000
+  zeta_2p   = 4.650
+  F2pd      = 6.758
+  G1pd      = 5.014
+  G3pd      = 2.853
+  Xzeta_3d  = 0.042
+  XF2dd     = 11.965
+  XF4dd     = 7.554
+
+oxy = 5 (d⁰):
+  nd        = 0
+  zeta_3d   = 0.000
+  F2dd      = 0.000
+  F4dd      = 0.000
+  zeta_2p   = 4.652
+  F2pd      = 7.460
+  G1pd      = 5.661
+  G3pd      = 3.226
+  Xzeta_3d  = 0.047
+  XF2dd     = 0.000
+  XF4dd     = 0.000
+
+═══════════════════════════════════════════════════════════════════════════════
+
+ION 22 (TITANIUM - Ti)
+─────────────────────────────────────────────────────────────────────────────
+
+oxy = 2 (d²):
+  nd        = 2
+  zeta_3d   = 0.016
+  F2dd      = 8.243
+  F4dd      = 5.132
+  zeta_2p   = 3.776
+  F2pd      = 4.849
+  G1pd      = 3.376
+  G3pd      = 1.917
+  Xzeta_3d  = 0.023
+  XF2dd     = 9.213
+  XF4dd     = 5.744
+
+oxy = 3 (d¹):
+  nd        = 1
+  zeta_3d   = 0.019
+  F2dd      = 5.907
+  F4dd      = 3.711
+  zeta_2p   = 3.710
+  F2pd      = 3.187
+  G1pd      = 3.393
+  G3pd      = 1.258
+  Xzeta_3d  = 0.027
+  XF2dd     = 10.342
+  XF4dd     = 6.499
+
+oxy = 4 (d⁰):
+  nd        = 0
+  zeta_3d   = 0.019
+  F2dd      = 0.000
+  F4dd      = 0.000
+  zeta_2p   = 3.776
+  F2pd      = 6.301
+  G1pd      = 4.626
+  G3pd      = 2.632
+  Xzeta_3d  = 0.032
+  XF2dd     = 0.000
+  XF4dd     = 0.000
+
+═══════════════════════════════════════════════════════════════════════════════
+
+ION 21 (SCANDIUM - Sc)
+─────────────────────────────────────────────────────────────────────────────
+
+oxy = 2 (d¹):
+  nd        = 1
+  zeta_3d   = 0.010
+  F2dd      = 0
+  F4dd      = 0
+  zeta_2p   = 3.032
+  F2pd      = 4.332
+  G1pd      = 2.950
+  G3pd      = 1.674
+  Xzeta_3d  = 0.017
+  XF2dd     = 8.530
+  XF4dd     = 5.321
+
+oxy = 3 (d²):
+  nd        = 2
+  zeta_3d   = 0.010
+  F2dd      = 0
+  F4dd      = 0
+  zeta_2p   = 3.032
+  F2pd      = 4.332
+  G1pd      = 2.950
+  G3pd      = 1.674
+  Xzeta_3d  = 0.017
+  XF2dd     = 8.530
+  XF4dd     = 5.321
+
+═══════════════════════════════════════════════════════════════════════════════
+
+HOW TO USE THIS REFERENCE:
+
+1. Find your ion (e.g., ION 25 - MANGANESE)
+2. Find your oxidation state (e.g., oxy = 3)
+3. Copy the parameter values to your ParVals_ionXX_oxyY.txt file
+4. Use load_parvals_by_oxy(25, 3) in your Lua script
+
+SOURCES:
+- All values extracted from: src/QuantyLF/cases/utils/slater_integrals.lua
+- Comments indicate original references (Crispy, Thesis de Groot, etc.)

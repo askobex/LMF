@@ -1,0 +1,195 @@
+╔══════════════════════════════════════════════════════════════════════════════╗
+║                                                                              ║
+║               OXIDATION-STATE PARAMETER SYSTEM - QUICK CARD                 ║
+║                                                                              ║
+╚══════════════════════════════════════════════════════════════════════════════╝
+
+┌─ THE PROBLEM ─────────────────────────────────────────────────────────────┐
+│ You cannot use the same parameter file for different oxidation states     │
+│ because Hartree-Fock F and G integrals depend on the electron count      │
+│                                                                            │
+│ Example for Mn (ion 25):                                                 │
+│  • Mn²⁺ (d⁵):  F2dd=10.316  G1pd=4.606                                   │
+│  • Mn³⁺ (d⁴):  F2dd=11.415  G1pd=5.179  ← Different!                    │
+│  • Mn⁴⁺ (d³):  F2dd=12.416  G1pd=5.776  ← Different!                    │
+└────────────────────────────────────────────────────────────────────────────┘
+
+┌─ THE SOLUTION ────────────────────────────────────────────────────────────┐
+│ Use separate parameter files for each oxidation state                     │
+│                                                                            │
+│ Files Created:                                                            │
+│   ParVals_ion25_oxy2.txt  ← Mn²⁺ (d⁵) parameters                        │
+│   ParVals_ion25_oxy3.txt  ← Mn³⁺ (d⁴) parameters                        │
+│   ParVals_ion25_oxy4.txt  ← Mn⁴⁺ (d³) parameters                        │
+│                                                                            │
+│ Utility Function:                                                         │
+│   load_parvals.lua → load_parvals_by_oxy(ion, oxy)                      │
+└────────────────────────────────────────────────────────────────────────────┘
+
+┌─ BASIC USAGE ─────────────────────────────────────────────────────────────┐
+│                                                                            │
+│ OLD (doesn't work for multiple oxy):                                     │
+│   pars = ReadParameters()  -- Always loads oxy 2                         │
+│                                                                            │
+│ NEW (works for any oxy):                                                 │
+│   require "load_parvals"                                                 │
+│   pars = load_parvals_by_oxy(25, 3)  -- Loads Mn³⁺ parameters           │
+│                                                                            │
+│ COMPARE MULTIPLE:                                                        │
+│   pars2 = load_parvals_by_oxy(25, 2)                                    │
+│   pars3 = load_parvals_by_oxy(25, 3)                                    │
+│   pars4 = load_parvals_by_oxy(25, 4)                                    │
+│   -- Now calculate and compare results for each                          │
+│                                                                            │
+└────────────────────────────────────────────────────────────────────────────┘
+
+┌─ PARAMETER NAMING CONVENTION ──────────────────────────────────────────────┐
+│                                                                            │
+│ ParVals_ion<Z>_oxy<N>.txt                                                │
+│            ││      └─ Oxidation state (1,2,3,4,...)                      │
+│            └─ Atomic number (25=Mn, 28=Ni, 29=Cu, etc.)                 │
+│                                                                            │
+│ Examples:                                                                 │
+│   ParVals_ion25_oxy2.txt  → Manganese (Z=25), oxidation state +2        │
+│   ParVals_ion28_oxy3.txt  → Nickel (Z=28), oxidation state +3           │
+│   ParVals_ion29_oxy2.txt  → Copper (Z=29), oxidation state +2           │
+│                                                                            │
+└────────────────────────────────────────────────────────────────────────────┘
+
+┌─ PARAMETER FILES LOCATION ────────────────────────────────────────────────┐
+│                                                                            │
+│ LMF/ParVals/                              ← New directory               │
+│   ├── ParVals_ion25_oxy2.txt             ← Mn²⁺                         │
+│   ├── ParVals_ion25_oxy3.txt             ← Mn³⁺                         │
+│   ├── ParVals_ion25_oxy4.txt             ← Mn⁴⁺                         │
+│   ├── README.md                          ← Full documentation            │
+│   ├── QUICK_REFERENCE.txt                ← Start here                   │
+│   └── PARAMETER_REFERENCE.txt            ← All values                   │
+│                                                                            │
+│ LMF/src/QuantyLF/cases/utils/                                            │
+│   ├── load_parvals.lua                   ← Utility function             │
+│   └── EXAMPLE_oxidation_state_parameters.lua                            │
+│                                                                            │
+│ LMF/                                                                       │
+│   ├── OXIDATION_STATE_PARAMETERS_IMPLEMENTATION.md                      │
+│   └── MIGRATION_GUIDE.md                 ← How to update your files     │
+│                                                                            │
+└────────────────────────────────────────────────────────────────────────────┘
+
+┌─ WHAT VARIES BY OXIDATION STATE ──────────────────────────────────────────┐
+│                                                                            │
+│ ALWAYS DIFFERENT:                                                        │
+│   ✓ nd (number of d-electrons): 5, 4, 3                                 │
+│   ✓ zeta_3d (spin-orbit): 0.040, 0.046, 0.052                          │
+│   ✓ F2dd, F4dd (Coulomb integrals): different values                    │
+│   ✓ G1pd, G3pd (exchange integrals): different values                   │
+│   ✓ Xzeta_3d, XF2dd, XF4dd (final state): different values              │
+│                                                                            │
+│ TYPICALLY SAME:                                                          │
+│   - Broadening parameters (XAS_Gamma, RIXS_Gamma)                       │
+│   - Crystal field (tenDq) - can be optimized per oxy                    │
+│   - Other parameters (Delta, VfScale, etc.)                             │
+│                                                                            │
+└────────────────────────────────────────────────────────────────────────────┘
+
+┌─ STEP-BY-STEP: HOW TO USE IN YOUR CODE ────────────────────────────────┐
+│                                                                            │
+│ 1. Add this at the top of your .lua file:                               │
+│    require "load_parvals"                                               │
+│                                                                            │
+│ 2. Define which ion and oxidation state:                                │
+│    local ion = 25  -- Manganese                                         │
+│    local oxy = 3   -- Oxidation state +3 (d⁴)                           │
+│                                                                            │
+│ 3. Load the parameters:                                                 │
+│    pars = load_parvals_by_oxy(ion, oxy)                                │
+│                                                                            │
+│ 4. Access parameters:                                                   │
+│    tenDq = pars.tenDq                                                   │
+│    Fpd = pars.Fpd                                                       │
+│    Gpd = pars.Gpd                                                       │
+│    -- etc.                                                              │
+│                                                                            │
+│ 5. Get Slater integrals (as before):                                    │
+│    nd, zeta_3d, F2dd, F4dd, zeta_2p, F2pd, G1pd, G3pd, Xzeta_3d, XF2dd, XF4dd = 
+│        get_slater_integrals(ion, oxy)                                   │
+│                                                                            │
+└────────────────────────────────────────────────────────────────────────────┘
+
+┌─ CREATING A NEW PARAMETER FILE ───────────────────────────────────────────┐
+│                                                                            │
+│ 1. Copy existing file:                                                  │
+│    cp ParVals_ion25_oxy2.txt ParVals_ion25_oxy5.txt                     │
+│                                                                            │
+│ 2. Edit the new file and change:                                        │
+│    oxy 2  →  oxy 5                                                      │
+│    nd 5   →  nd <value for oxy 5>                                       │
+│                                                                            │
+│ 3. Look up parameters in slater_integrals.lua:                         │
+│    For ion 25, oxy 5 → find F2dd, F4dd, G1pd, G3pd values              │
+│                                                                            │
+│ 4. Update the parameters in your new file                               │
+│                                                                            │
+│ 5. Save and use:                                                        │
+│    pars = load_parvals_by_oxy(25, 5)                                   │
+│                                                                            │
+└────────────────────────────────────────────────────────────────────────────┘
+
+┌─ DOCUMENTATION FILES ─────────────────────────────────────────────────────┐
+│                                                                            │
+│ START HERE:                                                              │
+│   ParVals/QUICK_REFERENCE.txt                     (3-min read)          │
+│                                                                            │
+│ THEN READ:                                                               │
+│   MIGRATION_GUIDE.md                              (10-min read)         │
+│                                                                            │
+│ FOR DETAILED INFO:                                                       │
+│   ParVals/README.md                               (full reference)      │
+│   ParVals/PARAMETER_REFERENCE.txt                 (all ion/oxy values)  │
+│                                                                            │
+│ FOR WORKING EXAMPLE:                                                     │
+│   src/QuantyLF/cases/utils/EXAMPLE_oxidation_state_parameters.lua      │
+│                                                                            │
+│ FOR OVERVIEW:                                                            │
+│   OXIDATION_STATE_PARAMETERS_IMPLEMENTATION.md                          │
+│                                                                            │
+└────────────────────────────────────────────────────────────────────────────┘
+
+┌─ TROUBLESHOOTING ─────────────────────────────────────────────────────────┐
+│                                                                            │
+│ ❌ "Could not find ParVals file"                                         │
+│    → Check file exists in ParVals/ directory                            │
+│    → Verify filename format: ParVals_ion25_oxy3.txt                     │
+│    → Check working directory is correct                                 │
+│                                                                            │
+│ ❌ Parameters not changing between oxidation states                      │
+│    → Verify different .txt files are being loaded                       │
+│    → Check console output shows correct file being loaded               │
+│    → Confirm you're using load_parvals_by_oxy() not old ReadParameters()
+│                                                                            │
+│ ❌ "Missing required parameters"                                         │
+│    → Parameter name may be misspelled                                   │
+│    → Check PARAMETER_REFERENCE.txt for correct names                    │
+│    → Check parameter file format (key value pairs)                      │
+│                                                                            │
+│ ❌ Results are different for different oxidation states                  │
+│    → This is EXPECTED! Hartree-Fock parameters are different            │
+│    → This is correct behavior, not a bug                                │
+│                                                                            │
+└────────────────────────────────────────────────────────────────────────────┘
+
+┌─ KEY FEATURES ────────────────────────────────────────────────────────────┐
+│                                                                            │
+│ ✓ Automatic file selection based on ion and oxidation state             │
+│ ✓ Parameter validation to catch mistakes                                │
+│ ✓ Fallback to ParVals.txt for backwards compatibility                   │
+│ ✓ Clear console output showing which file was loaded                    │
+│ ✓ Supports multiple oxidation states in same script                     │
+│ ✓ Easy to extend to new ions and oxidation states                       │
+│ ✓ Well-documented with examples                                         │
+│                                                                            │
+└────────────────────────────────────────────────────────────────────────────┘
+
+═══════════════════════════════════════════════════════════════════════════════
+
+For detailed information, start with: ParVals/QUICK_REFERENCE.txt

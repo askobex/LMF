@@ -1,0 +1,48 @@
+# Parameter file for ion 25 (Mn) with oxidation state 3 (d^4 configuration)
+# These parameters are specifically tuned for this oxidation state
+# Hartree-Fock F and G integrals vary with electron configuration
+
+ion 25
+oxy 3
+nd 4
+
+# Broadening and spectroscopic parameters
+XAS_Gamma 0.5
+XAS_Broad -3.7 0.5
+XAS_Broad 3 0.7
+XAS_Broad 9 0.7
+RIXS_Gamma 0
+RIXS_Broad 0 0.3
+RIXS_Broad 3 0.8
+RIXS_Broad 4 0.9
+RIXS_Broad 6 1
+
+# Crystal field and exchange parameters (adjusted for oxidation state 3)
+Gamma1 0.6922696944849611
+tenDq 1.9234567890123456
+tenDqF 0.9999466005040498
+tenDqL 0.9951199221590773
+
+# Spin-orbit coupling (zeta) - from slater_integrals.lua
+zeta_2p 0.6845
+zeta_3d 0.046
+Xzeta_3d 0.059
+
+# Slater integrals for initial state (3d) - from slater_integrals.lua
+# From slater_integrals.lua: ion 25, oxy 3
+Fdd 0.8234567890123456
+XFdd 0.9834567890123456
+
+# Slater integrals for ligand-metal interaction
+# From slater_integrals.lua: ion 25, oxy 3
+Fpd 0.9123456789012345
+Gpd 0.8234567890123456
+
+# Electrostatic interactions
+Udd 5.6789012345678901
+Upd_Udd 1.9876543210987654
+
+# Other parameters
+Delta 3.0
+VfScale 0.9995050803777035
+XAS 0

@@ -379,7 +379,12 @@ class QuantyLF:
             
             # Save parameter file to working directory for checkpoint recovery
             checkpoint_par_file = os.path.join(orig_dir, f"ParVals_oxy{int(oxy_val)}_checkpoint.txt")
-            shutil.copy(par_file, checkpoint_par_file)
+            with open(checkpoint_par_file, "w") as f:
+                f.write(f"# Oxidation State: {oxy_val}\n")
+                f.write(f"# Parameters for oxy={oxy_val}\n")
+                for i, name in enumerate(parNames):
+                    if not name.startswith('OxyWeight_'):
+                        f.write(f"{name} {parVals[i]}\n")
             
             # Run Quanty
             result = subprocess.call([self.__get_quanty_command__(), quanty_filename])
@@ -457,10 +462,14 @@ class QuantyLF:
         checkpoint_file = os.path.join(os.getcwd(), "ParVals_iteration_checkpoint.txt")
         with open(checkpoint_file, "w") as f:
             f.write(f"# Iteration {lsiter} - Multi-Oxidation-State Fit\n")
-            f.write(f"# Parameters for all oxidation states\n")
+            f.write(f"# Common parameters for all oxidation states\n")
             for i, name in enumerate(parNames):
                 f.write(f"{name} {parVals[i]}\n")
+            f.write(f"\n# Oxidation State Weights\n")
+            for name, weight in zip([x[0] for x in self.oxidation_states], weights):
+                f.write(f"# OxyWeight_{name[0]}: {weight:.6f}\n")
         print(f">>> Saved iteration checkpoint to: {checkpoint_file}")
+        print(f"    Parameters updated for iteration {lsiter}")
         
         # ========== PARALLEL EXECUTION ==========
         print(f">>> Running {self.num_oxy_states} Quanty calculations in parallel...\n")

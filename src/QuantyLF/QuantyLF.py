@@ -369,8 +369,8 @@ class QuantyLF:
             if os.path.exists(utils_src) and not os.path.exists(utils_dst):
                 shutil.copytree(utils_src, utils_dst)
             
-            # Write parameter file with oxy value
-            par_file = f"ParVals_oxy{int(oxy_val)}.txt"
+            # Write parameter file (Lua script expects ParVals.txt)
+            par_file = "ParVals.txt"
             with open(par_file, "w") as f:
                 for i, name in enumerate(parNames):
                     if name != "RIXS" and not name.startswith('OxyWeight_'):

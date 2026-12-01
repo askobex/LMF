@@ -373,7 +373,7 @@ class QuantyLF:
             par_file = "ParVals.txt"
             with open(par_file, "w") as f:
                 for i, name in enumerate(parNames):
-                    if name != "RIXS" and not name.startswith('OxyWeight_'):
+                    if not name.startswith('OxyWeight_'):
                         f.write(f"{name} {parVals[i]}\n")
                 f.write("XAS 0\n")
             

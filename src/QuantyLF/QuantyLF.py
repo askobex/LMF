@@ -362,6 +362,13 @@ class QuantyLF:
             if os.path.exists(quanty_src) and quanty_src != quanty_dst:
                 shutil.copy(quanty_src, quanty_dst)
             
+            # Copy the utils directory (required by Lua scripts)
+            quanty_dir = os.path.dirname(quanty_src)
+            utils_src = os.path.join(quanty_dir, "utils")
+            utils_dst = os.path.join(temp_dir, "utils")
+            if os.path.exists(utils_src) and not os.path.exists(utils_dst):
+                shutil.copytree(utils_src, utils_dst)
+            
             # Write parameter file with oxy value
             par_file = f"ParVals_oxy{int(oxy_val)}.txt"
             with open(par_file, "w") as f:

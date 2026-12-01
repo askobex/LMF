@@ -1,8 +1,15 @@
 -- import slater integral values
 function addRelPath(dir)
-    local spath_unix = debug.getinfo(1, 'S').source:sub(2):gsub("^([^/])", "./%1"):gsub("[^/]*$", "")
+    local source_path = debug.getinfo(1, 'S').source:sub(2)
+    local spath_unix = source_path:gsub("^([^/])", "./%1"):gsub("[^/]*$", "")
     print(spath_unix)
-    local spath_win = debug.getinfo(1, 'S').source:sub(2):match("(.*[/\\])")
+    local spath_win = source_path:match("(.*[/\\])")
+    
+    -- If spath_win is nil (script is in current directory), use current directory
+    if not spath_win then
+        spath_win = ""
+    end
+    
     dir = dir and (dir .. "/") or ""
     spath_unix = spath_unix .. dir
     spath_win = spath_win .. dir

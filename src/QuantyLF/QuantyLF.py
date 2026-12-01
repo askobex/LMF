@@ -569,8 +569,12 @@ class QuantyLF:
         blended_xas = self._blend_spectra(calc_specs_xas, weights)
         np.savetxt("XAS_Fit_Blended.dat", blended_xas)
         
+        # Interpolate blended spectrum to experimental energy grid
+        blended_xas_interp = np.copy(self.expXAS)
+        blended_xas_interp[:, 1] = np.interp(self.expXAS[:, 0], blended_xas[:, 0], blended_xas[:, 1])
+        
         # Compute XAS residual
-        diff = blended_xas[:, 1] - self.expXAS[:, 1]
+        diff = blended_xas_interp[:, 1] - self.expXAS[:, 1]
         diff_xas = np.true_divide(diff, len(self.expXAS))
         
         # Blend RIXS if present

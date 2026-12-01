@@ -350,9 +350,16 @@ class QuantyLF:
             
             # Copy quanty file to temp directory
             import shutil
-            quanty_src = os.path.join(orig_dir, self.quanty_file)
-            quanty_dst = os.path.join(temp_dir, self.quanty_file)
-            if os.path.exists(quanty_src):
+            # Convert Path object to string and get the absolute path
+            quanty_src = str(self.quanty_file)
+            if not os.path.isabs(quanty_src):
+                quanty_src = os.path.join(orig_dir, quanty_src)
+            
+            # Get just the filename for the destination
+            quanty_filename = os.path.basename(quanty_src)
+            quanty_dst = os.path.join(temp_dir, quanty_filename)
+            
+            if os.path.exists(quanty_src) and quanty_src != quanty_dst:
                 shutil.copy(quanty_src, quanty_dst)
             
             # Write parameter file with oxy value
@@ -364,7 +371,7 @@ class QuantyLF:
                 f.write("XAS 0\n")
             
             # Run Quanty
-            result = subprocess.call([self.__get_quanty_command__(), self.quanty_file])
+            result = subprocess.call([self.__get_quanty_command__(), quanty_filename])
             if result != 0:
                 print(f"WARNING: Quanty failed for oxy={oxy_val}")
             

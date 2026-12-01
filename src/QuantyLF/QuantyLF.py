@@ -601,6 +601,9 @@ class QuantyLF:
                     calcRIXS = result['rixs_calc'].copy()
                     calc_specs_rixs.append(calcRIXS)
                     print(f"    Loaded RIXS spectrum (shape: {calcRIXS.shape})")
+                    
+                    # Save intermediate RIXS result
+                    np.savetxt(f"RIXS_Fit_oxy{int(oxy_val)}.dat", calcRIXS)
                 else:
                     print(f"    WARNING: RIXS spectrum not available for oxy={oxy_val}")
         

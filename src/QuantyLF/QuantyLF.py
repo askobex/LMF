@@ -1116,43 +1116,67 @@ class QuantyLF:
         List of parameters to ignore for export, default set to ['XAS_Gamma', 'XAS_Broad', 'RIXS_Gamma', 'RIXS_Broad', 'RIXS', 'VfScale', 'Gamma1']
     """
     def export_pars(self, path='ExportedPars.csv', ignore_pars = ['XAS_Gamma', 'XAS_Broad', 'RIXS_Gamma', 'RIXS_Broad', 'RIXS', 'VfScale', 'Gamma1']):
-        ion = self.__get_pars__('ion', required=True)[0]
-        oxy = self.__get_pars__('oxy', required=True)[0]
+        """
+        Exports all parameters to a csv file. All scaling factors will be applied.
+        For multi-oxidation-state fits, exports parameters for each oxidation state.
 
-        zeta_3d, F2dd, F4dd, zeta_2p, F2pd, G1pd, G3pd, Xzeta_3d, XF2dd, XF4dd = get_slater_integrals(ion, oxy)
+        Parameters
+        ----------
+        path: str, optional
+            Path and filename to be saved to
+        ignore_pars: list of str, optional
+            List of parameters to ignore for export
+        """
+        # Get oxidation state(s) - handle both single and multi-oxy
+        oxy_values = self.__get_pars__('oxy', required=True)
+        
+        # For each oxidation state, export parameters
+        for oxy_idx, oxy_val in enumerate(oxy_values):
+            export_par_list = []
+            
+            # Get Slater integrals for this oxidation state
+            ion = self.__get_pars__('ion', required=True)[0]
+            zeta_3d, F2dd, F4dd, zeta_2p, F2pd, G1pd, G3pd, Xzeta_3d, XF2dd, XF4dd = get_slater_integrals(ion, oxy_val)
 
-        export_par_list = []
-        for par in self.par_list:
-            name = par[0]
-            val = par[1]
-            if name in ignore_pars:
-                continue
+            for par in self.par_list:
+                name = par[0]
+                val = par[1]
+                if name in ignore_pars:
+                    continue
 
-            # apply scaling factors
-            match name:
-                case 'tenDqF':
-                    tenDq = self.__get_pars__('tenDq', required=True)[0]
-                    export_par_list.append([name, float(val) * float(tenDq)])
-                case 'zeta_2p':
-                    export_par_list.append([name, float(val) * float(zeta_2p)])
-                case 'zeta_3d':
-                    export_par_list.append([name, float(val) * float(zeta_3d)])
-                case 'Xzeta_3d':
-                    export_par_list.append([name, float(val) * float(Xzeta_3d)])
-                case 'Fdd':
-                    export_par_list.append(['F2dd', float(val) * float(F2dd)])
-                    export_par_list.append(['F4dd', float(val) * float(F4dd)])
-                case 'XFdd':
-                    export_par_list.append(['XF2dd', float(val) * float(XF2dd)])
-                    export_par_list.append(['XF4dd', float(val) * float(XF4dd)])               
-                case 'Fpd':
-                    export_par_list.append(['F2pd', float(val) * float(F2pd)])
-                case 'Gpd':
-                    export_par_list.append(['G1pd', float(val) * float(G1pd)])
-                    export_par_list.append(['G3pd', float(val) * float(G3pd)])
-                case _:
-                    export_par_list.append([name, val])
+                # apply scaling factors
+                match name:
+                    case 'tenDqF':
+                        tenDq = self.__get_pars__('tenDq', required=True)[0]
+                        export_par_list.append([name, float(val) * float(tenDq)])
+                    case 'zeta_2p':
+                        export_par_list.append([name, float(val) * float(zeta_2p)])
+                    case 'zeta_3d':
+                        export_par_list.append([name, float(val) * float(zeta_3d)])
+                    case 'Xzeta_3d':
+                        export_par_list.append([name, float(val) * float(Xzeta_3d)])
+                    case 'Fdd':
+                        export_par_list.append(['F2dd', float(val) * float(F2dd)])
+                        export_par_list.append(['F4dd', float(val) * float(F4dd)])
+                    case 'XFdd':
+                        export_par_list.append(['XF2dd', float(val) * float(XF2dd)])
+                        export_par_list.append(['XF4dd', float(val) * float(XF4dd)])               
+                    case 'Fpd':
+                        export_par_list.append(['F2pd', float(val) * float(F2pd)])
+                    case 'Gpd':
+                        export_par_list.append(['G1pd', float(val) * float(G1pd)])
+                        export_par_list.append(['G3pd', float(val) * float(G3pd)])
+                    case _:
+                        export_par_list.append([name, val])
 
-        export_par_list = np.asarray(export_par_list)
-        np.savetxt('ExportedPars.csv', export_par_list, delimiter=',', fmt="%s")
+            export_par_list = np.asarray(export_par_list)
+            
+            # For multi-oxy, append oxidation state to filename
+            if len(oxy_values) > 1:
+                export_path = path.replace('.csv', f'_oxy{int(oxy_val)}.csv')
+            else:
+                export_path = path
+            
+            np.savetxt(export_path, export_par_list, delimiter=',', fmt="%s")
+            print(f">>> Exported parameters for oxy={oxy_val} to: {export_path}")
         

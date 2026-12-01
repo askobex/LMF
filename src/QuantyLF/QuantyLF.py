@@ -40,6 +40,9 @@ class QuantyLF:
         self.num_oxy_states = 1     # Number of oxidation states
         self.use_multi_oxy = False  # Flag for multi-oxy mode
         
+        # Broadening parameters storage (not in par_list, written directly to ParVals.txt)
+        self.broadening_pars = {}  # {type: {'gamma': float, 'lorentzians': [(center, width), ...]}}
+        
         self.__read_par_file__()
 
     def __read_par_file__(self):
@@ -167,7 +170,12 @@ class QuantyLF:
                 f.write(parNames[i])
                 f.write(" ")
                 f.write(str(parVals[i]))
-                f.write("\n")   
+                f.write("\n")
+        
+        # Write broadening parameters
+        self.__write_broadening_to_file__(f, "XAS")
+        self.__write_broadening_to_file__(f, "RIXS")
+        
         f.write("XAS 0\n")
         f.close()
         
@@ -239,6 +247,11 @@ class QuantyLF:
                 else:
                     f.write(str(parVals[i])) #other parameter (non RIXS)      
                 f.write("\n")
+            
+            # Write broadening parameters
+            self.__write_broadening_to_file__(f, "XAS")
+            self.__write_broadening_to_file__(f, "RIXS")
+            
             f.close()    
             
             #call Quanty to do the RIXS calculation with the current set of parameters
@@ -375,6 +388,9 @@ class QuantyLF:
                 for i, name in enumerate(parNames):
                     if not name.startswith('OxyWeight_'):
                         f.write(f"{name} {parVals[i]}\n")
+                # Write broadening parameters
+                self.__write_broadening_to_file__(f, "XAS")
+                self.__write_broadening_to_file__(f, "RIXS")
                 f.write("XAS 0\n")
             
             # Save parameter file to working directory for checkpoint recovery
@@ -385,6 +401,9 @@ class QuantyLF:
                 for i, name in enumerate(parNames):
                     if not name.startswith('OxyWeight_'):
                         f.write(f"{name} {parVals[i]}\n")
+                # Write broadening parameters
+                self.__write_broadening_to_file__(f, "XAS")
+                self.__write_broadening_to_file__(f, "RIXS")
             
             # Run Quanty
             result = subprocess.call([self.__get_quanty_command__(), quanty_filename])
@@ -987,30 +1006,50 @@ class QuantyLF:
         Guassian broadening parameter
     """
     def add_broadening(self, type, lorenzians, gamma=0):
-        # Validate and add Gamma (Gaussian broadening)
+        """
+        Add broadening to the XAS or RIXS data
+
+        Parameters
+        ----------
+        type: str
+            "XAS" or "RIXS"
+        lorenzians: list of 2-element lists
+            List of lorentzian broadening parameters (center, width)
+        gamma: float, optional
+            Gaussian broadening parameter
+        """
+        # Validate inputs
         if gamma < 0:
             raise ValueError(f"Gamma must be non-negative, got {gamma}")
         
-        self.add_par(type + "_Gamma", gamma, interv=[0, 10], from_file=False)
-        
-        # Add Lorentzian broadenings with UNIQUE names
         for idx, (center, width) in enumerate(lorenzians):
-            # Validate width (must be positive)
             if width <= 0:
                 raise ValueError(f"Lorentzian width must be positive, got {width}")
-            
-            # Center can be any value (negative, zero, or positive)
-            # It's the position on the energy axis
-            
-            # Create unique parameter names for each lorentzian
-            center_name = f"{type}_Broad_center_{idx}"
-            width_name = f"{type}_Broad_width_{idx}"
-            
-            # Add as separate parameters
-            # Center: allow wide range on energy axis (-100 to 100 eV typical)
-            self.add_par(center_name, center, interv=[-100, 100], from_file=False)
-            # Width: positive, reasonable range
-            self.add_par(width_name, width, interv=[0.001, 20], from_file=False)
+        
+        # Store in broadening_pars dict (not in par_list)
+        self.broadening_pars[type] = {
+            'gamma': gamma,
+            'lorentzians': lorenzians
+        }
+        
+        print(f"Added broadening for {type}: gamma={gamma}, {len(lorenzians)} lorentzians")
+
+    def __write_broadening_to_file__(self, f, type):
+        """
+        Write broadening parameters for a given type to ParVals.txt file.
+        Writes in Lua-compatible format: one line per lorentzian with two values.
+        """
+        if type not in self.broadening_pars:
+            return
+        
+        broad_config = self.broadening_pars[type]
+        
+        # Write Gamma (Gaussian broadening)
+        f.write(f"{type}_Gamma {broad_config['gamma']}\n")
+        
+        # Write each lorentzian on its own line with center and width
+        for center, width in broad_config['lorentzians']:
+            f.write(f"{type}_Broad {center} {width}\n")
 
     """
     Fit the parameters of the model to the experimental data

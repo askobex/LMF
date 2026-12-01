@@ -466,8 +466,8 @@ class QuantyLF:
             for i, name in enumerate(parNames):
                 f.write(f"{name} {parVals[i]}\n")
             f.write(f"\n# Oxidation State Weights\n")
-            for name, weight in zip([x[0] for x in self.oxidation_states], weights):
-                f.write(f"# OxyWeight_{name[0]}: {weight:.6f}\n")
+            for idx, (oxy_val, _) in enumerate(self.oxidation_states):
+                f.write(f"# OxyWeight_{int(oxy_val)}: {weights[idx]:.6f}\n")
         print(f">>> Saved iteration checkpoint to: {checkpoint_file}")
         print(f"    Parameters updated for iteration {lsiter}")
         

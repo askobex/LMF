@@ -550,43 +550,17 @@ class QuantyLF:
             # Save intermediate result
             np.savetxt(f"XAS_Fit_oxy{int(oxy_val)}.dat", calcSpec_shifted)
             
-            # 6. Handle RIXS if requested
+            # 6. Handle RIXS if requested (use results from parallel phase)
             if type == "RIXS":
                 print(f"    Processing RIXS for oxy={oxy_val}...")
                 
-                # Get parameter names and values for this oxy state
-                parNames_oxy = parNames.copy()
-                parVals_oxy = parVals.copy()
-                
-                if 'oxy' in parNames_oxy:
-                    oxy_idx = parNames_oxy.index('oxy')
-                    parVals_oxy[oxy_idx] = oxy_val
-                else:
-                    parNames_oxy.append('oxy')
-                    parVals_oxy.append(oxy_val)
-                
-                # Write parameter file with RIXS energies
-                par_file = f"ParVals_oxy{int(oxy_val)}.txt"
-                with open(par_file, "w") as f:
-                    for i, name in enumerate(parNames_oxy):
-                        if name != "RIXS" and not name.startswith('OxyWeight_'):
-                            if name == "RIXS" and i < len(parVals_oxy):
-                                # Shift resonance energy
-                                f.write(f"{name} {parVals_oxy[i] - res.x[0]}\n")
-                            else:
-                                f.write(f"{name} {parVals_oxy[i]}\n")
-                    f.write("XAS 0\n")
-                
-                # Run Quanty again for RIXS (sequential, not parallel)
-                subprocess.call([self.__get_quanty_command__(), self.quanty_file])
-                
-                # Load calculated RIXS
-                try:
-                    calcRIXS = np.loadtxt("RIXS_Calc.dat")
+                # Get RIXS from parallel calculation results
+                if result['rixs_calc'] is not None:
+                    calcRIXS = result['rixs_calc'].copy()
                     calc_specs_rixs.append(calcRIXS)
-                except Exception as e:
-                    print(f"ERROR loading RIXS_Calc.dat: {e}")
-                    raise
+                    print(f"    Loaded RIXS spectrum (shape: {calcRIXS.shape})")
+                else:
+                    print(f"    WARNING: RIXS spectrum not available for oxy={oxy_val}")
         
         # ========== BLEND SPECTRA ACROSS OXIDATION STATES ==========
         print(f"\n>>> Blending {self.num_oxy_states} oxidation state spectra...")

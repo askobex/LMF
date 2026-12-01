@@ -391,7 +391,9 @@ class QuantyLF:
                 # Write broadening parameters
                 self.__write_broadening_to_file__(f, "XAS")
                 self.__write_broadening_to_file__(f, "RIXS")
-                f.write("XAS 0\n")
+                # Only skip RIXS if not using it
+                if not use_rixs:
+                    f.write("XAS 0\n")
             
             # Save parameter file to working directory for checkpoint recovery
             checkpoint_par_file = os.path.join(orig_dir, f"ParVals_oxy{int(oxy_val)}_checkpoint.txt")
@@ -638,8 +640,11 @@ class QuantyLF:
                     )
                 blended_rixs_interp.append(calcRIXS_interp)
             
-            # Blend interpolated RIXS
+            # Blend interpolated RIXS (but preserve energy column from experimental grid)
             blended_rixs = self._blend_spectra(blended_rixs_interp, weights)
+            
+            # Restore energy column to experimental grid (don't blend the energy axis)
+            blended_rixs[:, 0] = self.expRIXS[:, 0]
             
             # Concatenate all RIXS columns for fitting
             calcRIXSCat = np.copy(blended_rixs[:, 1])

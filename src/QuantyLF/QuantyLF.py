@@ -492,13 +492,17 @@ class QuantyLF:
         print(f">>> Saved iteration checkpoint to: {checkpoint_file}")
         print(f"    Parameters updated for iteration {lsiter}")
         
-        # ========== PARALLEL EXECUTION ==========
-        print(f">>> Running {self.num_oxy_states} Quanty calculations in parallel...\n")
+        # ========== TWO-PHASE EXECUTION FOR MULTI-OXIDATION ==========
+        # Phase 1: Calculate XAS for all oxidation states in parallel
+        # Phase 2: Align and blend XAS
+        # Phase 3: Calculate RIXS for all oxidation states in parallel (if needed)
+        # Phase 4: Blend RIXS
         
-        # Prepare tasks for parallel execution
-        tasks = []
+        print(f">>> PHASE 1: Running XAS calculations in parallel...\n")
+        
+        # Prepare XAS-only tasks
+        xas_tasks = []
         for idx, (oxy_val, static_weight) in enumerate(self.oxidation_states):
-            # Override the oxidation state value
             parNames_oxy = parNames.copy()
             parVals_oxy = parVals.copy()
             
@@ -509,21 +513,20 @@ class QuantyLF:
                 parNames_oxy.append('oxy')
                 parVals_oxy.append(oxy_val)
             
-            tasks.append((idx, oxy_val, parNames_oxy, parVals_oxy, type, type == "RIXS"))
+            xas_tasks.append((idx, oxy_val, parNames_oxy, parVals_oxy, "XAS", False))
         
-        # Execute all oxidation state calculations in parallel
+        # Execute XAS calculations in parallel
         results_dict = {}
         max_workers = min(self.num_oxy_states, os.cpu_count() or 2)
-        
         print(f"Using {max_workers} parallel workers...")
         
         with ProcessPoolExecutor(max_workers=max_workers) as executor:
             futures = {
                 executor.submit(
                     self._run_single_oxidation_state,
-                    idx, oxy_val, parNames_oxy, parVals_oxy, type, use_rixs
+                    idx, oxy_val, parNames_oxy, parVals_oxy, calc_type, use_rixs
                 ): oxy_val
-                for idx, oxy_val, parNames_oxy, parVals_oxy, type, use_rixs in tasks
+                for idx, oxy_val, parNames_oxy, parVals_oxy, calc_type, use_rixs in xas_tasks
             }
             
             for future in as_completed(futures):
@@ -532,7 +535,7 @@ class QuantyLF:
                     result = future.result()
                     results_dict[oxy_val] = result
                     if result['error'] is None:
-                        print(f"  ✓ Oxidation state {oxy_val}: Quanty completed successfully")
+                        print(f"  ✓ Oxidation state {oxy_val}: XAS calculation completed")
                     else:
                         print(f"  ✗ Oxidation state {oxy_val}: {result['error']}")
                 except Exception as e:
@@ -541,10 +544,12 @@ class QuantyLF:
         
         print()  # Blank line for readability
         
-        # ========== PROCESS RESULTS IN ORDER ==========
+        # ========== PHASE 2: PROCESS XAS RESULTS ==========
+        print(f">>> PHASE 2: Processing XAS results...")
+        print()
+        
         # Storage for results from each oxidation state
         calc_specs_xas = []
-        calc_specs_rixs = []
         shifts_and_amps = []
         
         # Sort by original index to maintain order
@@ -554,7 +559,7 @@ class QuantyLF:
         )
         
         for idx, oxy_val in sorted_results:
-            print(f">>> Processing results for oxidation state {idx+1}/{self.num_oxy_states}: oxy={oxy_val}")
+            print(f">>> Processing XAS for oxidation state {idx+1}/{self.num_oxy_states}: oxy={oxy_val}")
             
             if oxy_val not in results_dict or results_dict[oxy_val]['error'] is not None:
                 err_msg = results_dict.get(oxy_val, {}).get('error', 'Unknown error')
@@ -593,13 +598,78 @@ class QuantyLF:
             
             # Save intermediate result
             np.savetxt(f"XAS_Fit_oxy{int(oxy_val)}.dat", calcSpec_shifted)
+            print(f"    XAS energy shift: {res.x[0]:.4f}, amplitude: {res.x[1]:.4f}")
+        
+        print()
+        
+        # ========== PHASE 3: CALCULATE RIXS (if requested) ==========
+        calc_specs_rixs = []
+        if type == "RIXS":
+            print(f">>> PHASE 3: Running RIXS calculations in parallel...\n")
             
-            # 6. Handle RIXS if requested (use results from parallel phase)
-            if type == "RIXS":
-                print(f"    Processing RIXS for oxy={oxy_val}...")
+            # Prepare RIXS-only tasks
+            rixs_tasks = []
+            for idx, (oxy_val, static_weight) in enumerate(self.oxidation_states):
+                parNames_oxy = parNames.copy()
+                parVals_oxy = parVals.copy()
                 
-                # Get RIXS from parallel calculation results
-                if result['rixs_calc'] is not None:
+                if 'oxy' in parNames_oxy:
+                    oxy_idx = parNames_oxy.index('oxy')
+                    parVals_oxy[oxy_idx] = oxy_val
+                else:
+                    parNames_oxy.append('oxy')
+                    parVals_oxy.append(oxy_val)
+                
+                rixs_tasks.append((idx, oxy_val, parNames_oxy, parVals_oxy, "RIXS", True))
+            
+            # Execute RIXS calculations in parallel
+            print(f"Using {max_workers} parallel workers...")
+            
+            with ProcessPoolExecutor(max_workers=max_workers) as executor:
+                futures = {
+                    executor.submit(
+                        self._run_single_oxidation_state,
+                        idx, oxy_val, parNames_oxy, parVals_oxy, calc_type, use_rixs
+                    ): oxy_val
+                    for idx, oxy_val, parNames_oxy, parVals_oxy, calc_type, use_rixs in rixs_tasks
+                }
+                
+                for future in as_completed(futures):
+                    oxy_val = futures[future]
+                    try:
+                        result = future.result()
+                        # Update results_dict with RIXS data
+                        if oxy_val in results_dict:
+                            results_dict[oxy_val]['rixs_calc'] = result.get('rixs_calc')
+                            if result['error'] is not None:
+                                results_dict[oxy_val]['error'] = result['error']
+                        else:
+                            results_dict[oxy_val] = result
+                        
+                        if result['error'] is None:
+                            print(f"  ✓ Oxidation state {oxy_val}: RIXS calculation completed")
+                        else:
+                            print(f"  ✗ Oxidation state {oxy_val}: {result['error']}")
+                    except Exception as e:
+                        print(f"  ✗ Oxidation state {oxy_val}: Exception - {e}")
+                        if oxy_val in results_dict:
+                            results_dict[oxy_val]['error'] = str(e)
+            
+            print()
+            
+            # ========== PHASE 4: PROCESS RIXS RESULTS ==========
+            print(f">>> PHASE 4: Processing RIXS results...")
+            print()
+            
+            for idx, oxy_val in sorted_results:
+                print(f">>> Processing RIXS for oxidation state {idx+1}/{self.num_oxy_states}: oxy={oxy_val}")
+                
+                result = results_dict.get(oxy_val, {})
+                if result.get('error') is not None:
+                    print(f"WARNING: RIXS calculation failed for oxy={oxy_val}: {result['error']}")
+                    continue
+                
+                if result.get('rixs_calc') is not None:
                     calcRIXS = result['rixs_calc'].copy()
                     calc_specs_rixs.append(calcRIXS)
                     print(f"    Loaded RIXS spectrum (shape: {calcRIXS.shape})")
@@ -608,9 +678,11 @@ class QuantyLF:
                     np.savetxt(f"RIXS_Fit_oxy{int(oxy_val)}.dat", calcRIXS)
                 else:
                     print(f"    WARNING: RIXS spectrum not available for oxy={oxy_val}")
+            
+            print()
         
         # ========== BLEND SPECTRA ACROSS OXIDATION STATES ==========
-        print(f"\n>>> Blending {self.num_oxy_states} oxidation state spectra...")
+        print(f">>> Blending {self.num_oxy_states} oxidation state spectra...")
         
         # Blend XAS spectra
         blended_xas = self._blend_spectra(calc_specs_xas, weights)

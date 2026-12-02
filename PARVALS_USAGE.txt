@@ -2,10 +2,14 @@
 ParVals.txt USAGE - Single File for All Calculations
 ================================================================================
 
-LOAD PRIORITY (in order):
-1. ParVals_iteration_checkpoint.txt (if exists - last saved iteration)
-2. ParVals.txt (if exists - user parameters)
-3. Script defaults (if no file exists)
+LOAD PRIORITY:
+1. ParVals.txt (if exists - updated after each iteration)
+2. Script defaults (if no file exists)
+
+FILE UPDATE:
+- After each iteration, ParVals.txt is overwritten with current parameters
+- Same behavior as single-oxidation-state mode
+- Restart anytime by rerunning (loads latest ParVals.txt)
 
 ================================================================================
 FORMAT 1: Single Oxidation State (or same params for all)
@@ -23,26 +27,28 @@ Just list parameters, NO "oxy = " markers:
 Result: Same parameters used for ALL oxidation states
 
 ================================================================================
-FORMAT 2: Multi-Oxidation with Different Parameters
+FORMAT 2: Multi-Oxidation with Different Parameters (e.g., Delta)
 ================================================================================
 
-Use "oxy = X" markers to separate sections:
+Use "oxy = X" markers to specify per-oxidation-state parameters:
 
     # Global parameters (apply to all oxy states)
     Udd 6.5
     F2dd 12.0
     F4dd 7.9
     XAS 0
+    Delta 2.5
     
     oxy = 2
-    Delta 2.5
+    # Use global Delta for oxy=2 (inherits from above)
     
     oxy = 3
     Delta 2.3
+    # Different Delta for oxy=3 (overrides global)
 
 Result:
-  - oxy=2: Uses Udd=6.5, F2dd=12.0, F4dd=7.9, XAS=0, Delta=2.5
-  - oxy=3: Uses Udd=6.5, F2dd=12.0, F4dd=7.9, XAS=0, Delta=2.3
+  - oxy=2: Uses Udd=6.5, F2dd=12.0, F4dd=7.9, XAS=0, Delta=2.5 (global)
+  - oxy=3: Uses Udd=6.5, F2dd=12.0, F4dd=7.9, XAS=0, Delta=2.3 (per-oxy override)
 
 ================================================================================
 CHECKPOINT RECOVERY WORKFLOW
@@ -58,44 +64,82 @@ CHECKPOINT RECOVERY WORKFLOW
      (no parameter file message)
 
 2. DURING CALCULATION:
-   After each iteration, checkpoint is auto-saved:
-     >>> Saved iteration checkpoint to: ParVals_iteration_checkpoint.txt
+   After each iteration, ParVals.txt is auto-updated:
+     >>> Saved parameters to: ParVals.txt
+     >>> Iteration N parameters updated
 
 3. INTERRUPT & RESTART:
    
-   Option A - Just restart (auto-loads checkpoint):
+   Option A - Just restart (auto-loads from ParVals.txt):
      $ python QuantyFittingLF.py
-     >>> Found checkpoint file: ParVals_iteration_checkpoint.txt
-     >>> Loading parameters from last iteration...
+     >>> Loading parameters from: ParVals.txt
+     (continues from iteration N+1)
    
-   Option B - Modify checkpoint then restart:
-     - Edit ParVals_iteration_checkpoint.txt
-     - Copy to ParVals.txt
-     - Delete ParVals_iteration_checkpoint.txt
-     - Restart: now uses ParVals.txt as base
+   Option B - Modify parameters and restart:
+     - Edit ParVals.txt (change Delta, Udd, etc.)
+     - Rerun: python QuantyFittingLF.py
+     - Calculation uses your modified parameters
    
-   Option C - Use checkpoint for new run:
-     - Copy ParVals_iteration_checkpoint.txt to ParVals.txt
-     - Delete ParVals_iteration_checkpoint.txt
-     - Modify ParVals.txt as needed
-     - Next run starts from your modified parameters
+   Option C - Start fresh from iteration N:
+     - Save backup: cp ParVals.txt ParVals_backup.txt
+     - Delete: rm ParVals.txt
+     - Rerun: python QuantyFittingLF.py
+     - Calculation starts from script defaults
 
 ================================================================================
 OUTPUT FILES
 ================================================================================
 
-All Quanty output goes to: py*.out
+All Quanty output goes to: py*.out (stdout)
 
-NO separate log files created:
+NO separate files created:
   ✗ quanty_oxy*.log (removed)
   ✗ ParVals_oxy*.txt (removed)
-  ✗ ParVals_oxy*_checkpoint.txt (removed)
+  ✗ ParVals_iteration_checkpoint.txt (removed)
 
 Standard output stream contains:
   - Progress messages
   - Parameter loading info
   - Quanty run output
   - Results and calculations
+
+================================================================================
+DELTA HANDLING IN MULTI-OXIDATION MODE
+================================================================================
+
+Delta is the charge transfer energy parameter used by Quanty in orbital
+energy calculations. It affects both ground state and final state energies.
+
+USAGE 1: Same Delta for all oxy states (simple case)
+----
+    Udd 6.5
+    Delta 2.5
+    XAS 0
+    
+Result: Both oxy=2 and oxy=3 use Delta=2.5
+
+USAGE 2: Different Delta per oxy state (advanced case)
+----
+    # Global default
+    Udd 6.5
+    Delta 2.5
+    XAS 0
+    
+    oxy = 2
+    # Inherits global Delta=2.5
+    
+    oxy = 3
+    Delta 2.3
+    # Overrides to Delta=2.3
+
+Result:
+  - oxy=2: Quanty calculation with Delta=2.5
+  - oxy=3: Quanty calculation with Delta=2.3
+
+PARAMETER RECOVERY:
+  - After iteration 10, ParVals.txt contains fitted parameters
+  - Edit ParVals.txt to adjust Delta for specific oxy states
+  - Restart: calculation uses your modified values
 
 ================================================================================
 EXAMPLES
@@ -108,55 +152,65 @@ Example 1: Single Oxidation State (Ni2+)
     F4dd 7.9
     XAS 0
     RIXS 8500
+    Delta 2.5
 
-Example 2: Multi-Oxidation with same params
-----
-    # This works identically to Example 1
-    # Just list parameters, system auto-applies to all oxy states
-    Udd 6.5
-    F2dd 12.0
-    F4dd 7.9
-    XAS 0
-    RIXS 8500
-
-Example 3: Multi-Oxidation with different Delta (Ni2+ vs Ni3+)
+Example 2: Multi-Oxidation with same Delta
 ----
     Udd 6.5
     F2dd 12.0
     F4dd 7.9
     XAS 0
     RIXS 8500
+    Delta 2.5
     
     oxy = 2
+    oxy = 3
+
+Example 3: Multi-Oxidation with different Delta
+----
+    Udd 6.5
+    F2dd 12.0
+    F4dd 7.9
+    XAS 0
+    RIXS 8500
     Delta 2.5
+    
+    oxy = 2
+    # Use global Delta=2.5 for Ni2+
     
     oxy = 3
     Delta 2.3
+    # Use Delta=2.3 for Ni3+
 
-Example 4: Restart from checkpoint with modified Delta
+Example 4: Modify and restart after iteration 50
 ----
-    # 1. After interrupting run, ParVals_iteration_checkpoint.txt contains:
+    # 1. After iteration 50, ParVals.txt contains:
     # Iteration 50 - Multi-Oxidation-State Fit
-    # Udd 6.45
-    # F2dd 11.98
-    # ...
-    # oxy = 2
-    # oxy = 3
-    
-    # 2. Edit checkpoint, change Delta values:
     # Udd 6.45
     # F2dd 11.98
     # XAS 0
     # 
     # oxy = 2
-    # Delta 2.4
+    # Delta 2.45
     # 
     # oxy = 3
-    # Delta 2.2
+    # Delta 2.28
     
-    # 3. Copy to ParVals.txt and restart:
-    $ cp ParVals_iteration_checkpoint.txt ParVals.txt
-    $ rm ParVals_iteration_checkpoint.txt
+    # 2. Edit ParVals.txt to test new Delta values:
+    # Udd 6.45
+    # F2dd 11.98
+    # XAS 0
+    # 
+    # oxy = 2
+    # Delta 2.50
+    # 
+    # oxy = 3
+    # Delta 2.20
+    
+    # 3. Restart calculation:
     $ python QuantyFittingLF.py
+    # Next iteration (51) uses your modified Delta values
+    # ParVals.txt updates after each iteration
 
 ================================================================================
+

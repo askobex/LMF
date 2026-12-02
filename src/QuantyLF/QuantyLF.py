@@ -614,9 +614,12 @@ class QuantyLF:
                 # Skip Delta in global section if using multi-oxy (write per-oxy instead)
                 if self.use_multi_oxy and name == "Delta":
                     continue
+                # Skip weight parameters - they go in per-oxy sections
+                if name.startswith('OxyWeight_'):
+                    continue
                 f.write(f"{name} {parVals[i]}\n")
             
-            # Write per-oxidation-state parameters (Delta for each oxy)
+            # Write per-oxidation-state parameters (Delta and weights for each oxy)
             if self.use_multi_oxy:
                 f.write(f"\n# Per-oxidation-state parameters (override global)\n")
                 
@@ -632,11 +635,12 @@ class QuantyLF:
                     # Write Delta for this oxidation state if it exists
                     if delta_idx is not None:
                         f.write(f"Delta {parVals[delta_idx]}\n")
-                        # TODO: In future, could have Delta_oxy2, Delta_oxy3 for different values per oxy
+                    # Write weight for this oxidation state
+                    f.write(f"Weight {weights[idx]:.6f}\n")
                 
-            f.write(f"\n# Oxidation State Weights (informational only)\n")
+            f.write(f"\n# Oxidation State Info (reference only)\n")
             for idx, (oxy_val, _) in enumerate(self.oxidation_states):
-                f.write(f"# OxyWeight_{int(oxy_val)}: {weights[idx]:.6f}\n")
+                f.write(f"# oxy={oxy_val}: Weight={weights[idx]:.6f}\n")
         
         print(f">>> Saved parameters to: {par_file}")
         print(f"    Iteration {lsiter} parameters updated")
@@ -1141,19 +1145,34 @@ class QuantyLF:
         Weights for each oxidation state (normalized to sum to 1)
     """
     def _get_oxidation_state_weights(self, pars):
+        """
+        Get weights for each oxidation state.
+        Priority:
+        1. Fitted OxyWeight_X parameters (from lmfit)
+        2. Weight parameters from ParVals.txt per-oxy sections
+        3. Static weights provided at initialization
+        4. Equal weighting (fallback)
+        """
         weights = []
         
         for oxy_val, static_weight in self.oxidation_states:
             if static_weight is not None:
-                # Static weight provided
+                # Static weight provided at initialization
                 weights.append(static_weight)
             else:
-                # Weight is being fitted
+                # Weight is being fitted - check fitted parameters first
                 weight_name = f"OxyWeight_{int(oxy_val)}"
                 if weight_name in pars:
                     weights.append(pars[weight_name].value)
+                # Check if weight was loaded from ParVals.txt per-oxy section
+                elif oxy_val in self.file_par_dict_oxy and "Weight" in self.file_par_dict_oxy[oxy_val]:
+                    try:
+                        weights.append(float(self.file_par_dict_oxy[oxy_val]["Weight"]))
+                    except (ValueError, KeyError):
+                        # Fallback to equal weighting
+                        weights.append(1.0 / self.num_oxy_states)
                 else:
-                    # Fallback to equal weighting (should not happen)
+                    # Fallback to equal weighting
                     weights.append(1.0 / self.num_oxy_states)
         
         # Normalize to sum to 1

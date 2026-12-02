@@ -325,7 +325,7 @@ class QuantyLF:
         
         return  diff #should be able to return something like res.error?
 
-    def _run_single_oxidation_state(self, idx, oxy_val, parNames, parVals, type, use_rixs):
+    def _run_single_oxidation_state(self, idx, oxy_val, parNames, parVals, type, use_rixs, xas_shift=None):
         """
         Run Quanty calculation for a single oxidation state.
         This method is designed to run in parallel using ProcessPoolExecutor.
@@ -344,6 +344,8 @@ class QuantyLF:
             "XAS" or "RIXS"
         use_rixs : bool
             Whether to process RIXS
+        xas_shift : float, optional
+            XAS energy shift to apply to RIXS resonance energy (from Phase 2 alignment)
         
         Returns
         -------
@@ -387,7 +389,12 @@ class QuantyLF:
             with open(par_file, "w") as f:
                 for i, name in enumerate(parNames):
                     if not name.startswith('OxyWeight_'):
-                        f.write(f"{name} {parVals[i]}\n")
+                        # If calculating RIXS with an XAS shift, apply shift to RIXS resonance energy
+                        if use_rixs and xas_shift is not None and name == "RIXS":
+                            shifted_rixs = parVals[i] - xas_shift
+                            f.write(f"{name} {shifted_rixs}\n")
+                        else:
+                            f.write(f"{name} {parVals[i]}\n")
                 # Write broadening parameters
                 self.__write_broadening_to_file__(f, "XAS")
                 self.__write_broadening_to_file__(f, "RIXS")
@@ -400,9 +407,16 @@ class QuantyLF:
             with open(checkpoint_par_file, "w") as f:
                 f.write(f"# Oxidation State: {oxy_val}\n")
                 f.write(f"# Parameters for oxy={oxy_val}\n")
+                if use_rixs and xas_shift is not None:
+                    f.write(f"# XAS shift applied: {xas_shift:.4f}\n")
                 for i, name in enumerate(parNames):
                     if not name.startswith('OxyWeight_'):
-                        f.write(f"{name} {parVals[i]}\n")
+                        # If calculating RIXS with an XAS shift, apply shift to RIXS resonance energy
+                        if use_rixs and xas_shift is not None and name == "RIXS":
+                            shifted_rixs = parVals[i] - xas_shift
+                            f.write(f"{name} {shifted_rixs}  # (original: {parVals[i]}, shift: {xas_shift:.4f})\n")
+                        else:
+                            f.write(f"{name} {parVals[i]}\n")
                 # Write broadening parameters
                 self.__write_broadening_to_file__(f, "XAS")
                 self.__write_broadening_to_file__(f, "RIXS")
@@ -606,8 +620,9 @@ class QuantyLF:
         calc_specs_rixs = []
         if type == "RIXS":
             print(f">>> PHASE 3: Running RIXS calculations in parallel...\n")
+            print(f"    Using XAS shifts from Phase 2 to adjust RIXS resonance energies...")
             
-            # Prepare RIXS-only tasks
+            # Prepare RIXS-only tasks with XAS shifts
             rixs_tasks = []
             for idx, (oxy_val, static_weight) in enumerate(self.oxidation_states):
                 parNames_oxy = parNames.copy()
@@ -620,18 +635,28 @@ class QuantyLF:
                     parNames_oxy.append('oxy')
                     parVals_oxy.append(oxy_val)
                 
-                rixs_tasks.append((idx, oxy_val, parNames_oxy, parVals_oxy, "RIXS", True))
+                # Pass the XAS shift for this oxidation state so it can be applied to RIXS
+                xas_shift = shifts_and_amps[idx][0]  # shifts_and_amps was populated in Phase 2
+                
+                # Find and display RIXS parameter with shift
+                for i, name in enumerate(parNames_oxy):
+                    if name == "RIXS":
+                        shifted_val = parVals_oxy[i] - xas_shift
+                        print(f"    oxy={oxy_val}: RIXS resonance {parVals_oxy[i]:.4f} -> {shifted_val:.4f} (shift: {xas_shift:.4f})")
+                        break
+                
+                rixs_tasks.append((idx, oxy_val, parNames_oxy, parVals_oxy, "RIXS", True, xas_shift))
             
             # Execute RIXS calculations in parallel
-            print(f"Using {max_workers} parallel workers...")
+            print(f"\nUsing {max_workers} parallel workers...")
             
             with ProcessPoolExecutor(max_workers=max_workers) as executor:
                 futures = {
                     executor.submit(
                         self._run_single_oxidation_state,
-                        idx, oxy_val, parNames_oxy, parVals_oxy, calc_type, use_rixs
+                        idx, oxy_val, parNames_oxy, parVals_oxy, calc_type, use_rixs, xas_shift
                     ): oxy_val
-                    for idx, oxy_val, parNames_oxy, parVals_oxy, calc_type, use_rixs in rixs_tasks
+                    for idx, oxy_val, parNames_oxy, parVals_oxy, calc_type, use_rixs, xas_shift in rixs_tasks
                 }
                 
                 for future in as_completed(futures):

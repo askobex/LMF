@@ -34,6 +34,7 @@ class QuantyLF:
         self.par_list = []
         self.par_file = 'ParVals.txt'
         self.file_par_dict = {}
+        self.file_par_dict_oxy = {}  # Per-oxidation-state parameter overrides
         
         # Multi-oxidation-state support
         self.oxidation_states = []  # List of (oxy_value, weight) tuples

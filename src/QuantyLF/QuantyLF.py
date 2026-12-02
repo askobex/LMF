@@ -398,9 +398,16 @@ class QuantyLF:
                 # Write broadening parameters
                 self.__write_broadening_to_file__(f, "XAS")
                 self.__write_broadening_to_file__(f, "RIXS")
-                # Only skip RIXS if not using it
-                if not use_rixs:
-                    f.write("XAS 0\n")
+                # Always enable XAS calculation (Quanty needs this parameter to calculate XAS)
+                f.write("XAS 0\n")
+            
+            # Debug: Show what parameters were written
+            with open(par_file, "r") as f:
+                par_content = f.read()
+            print(f"    DEBUG: ParVals.txt for oxy={oxy_val}:")
+            for line in par_content.strip().split('\n'):
+                print(f"      {line}")
+            sys.stdout.flush()
             
             # Save parameter file to working directory for checkpoint recovery
             checkpoint_par_file = os.path.join(orig_dir, f"ParVals_oxy{int(oxy_val)}_checkpoint.txt")
@@ -420,6 +427,8 @@ class QuantyLF:
                 # Write broadening parameters
                 self.__write_broadening_to_file__(f, "XAS")
                 self.__write_broadening_to_file__(f, "RIXS")
+                # Always enable XAS calculation (Quanty needs this parameter to calculate XAS)
+                f.write("XAS 0\n")
             
             # Verify quanty script exists before running
             quanty_path = os.path.join(temp_dir, quanty_filename)
@@ -508,13 +517,20 @@ class QuantyLF:
                     import shutil
                     shutil.copy(quanty_log_file, dest_log)
                     
-                # List what files were created in temp_dir
+                # List what files were created in temp_dir for debugging
                 if os.path.exists(temp_dir):
                     files_created = os.listdir(temp_dir)
+                    print(f"    DEBUG: Quanty output for oxy={oxy_val}:")
                     if files_created:
-                        print(f"    DEBUG: Files in temp_dir for oxy={oxy_val}: {files_created}")
+                        for fname in sorted(files_created):
+                            fpath = os.path.join(temp_dir, fname)
+                            if os.path.isfile(fpath):
+                                fsize = os.path.getsize(fpath)
+                                print(f"      - {fname} ({fsize} bytes)")
+                    else:
+                        print(f"      - (no files created)")
             except Exception as debug_e:
-                print(f"    Note: Could not copy diagnostic files: {debug_e}")
+                print(f"    Note: Could not list diagnostic files: {debug_e}")
             
             os.chdir(orig_dir)
 
@@ -669,12 +685,18 @@ class QuantyLF:
             print(f"    XAS energy shift: {res.x[0]:.4f}, amplitude: {res.x[1]:.4f}")
         
         print()
+        sys.stdout.flush()
         
         # ========== PHASE 3: CALCULATE RIXS (if requested) ==========
         calc_specs_rixs = []
+        print(f">>> DEBUG: type={type}, checking if RIXS phase should run...")
+        sys.stdout.flush()
+        
         if type == "RIXS":
             print(f">>> PHASE 3: Running RIXS calculations in parallel...\n")
+            sys.stdout.flush()
             print(f"    Using XAS shifts from Phase 2 to adjust RIXS resonance energies...")
+            sys.stdout.flush()
             
             # Prepare RIXS-only tasks with XAS shifts
             rixs_tasks = []
@@ -703,6 +725,7 @@ class QuantyLF:
             
             # Execute RIXS calculations in parallel
             print(f"\nUsing {max_workers} parallel workers...")
+            sys.stdout.flush()
             
             with ProcessPoolExecutor(max_workers=max_workers) as executor:
                 futures = {
@@ -727,17 +750,22 @@ class QuantyLF:
                         
                         if result['error'] is None:
                             print(f"  ✓ Oxidation state {oxy_val}: RIXS calculation completed")
+                            sys.stdout.flush()
                         else:
                             print(f"  ✗ Oxidation state {oxy_val}: {result['error']}")
+                            sys.stdout.flush()
                     except Exception as e:
                         print(f"  ✗ Oxidation state {oxy_val}: Exception - {e}")
+                        sys.stdout.flush()
                         if oxy_val in results_dict:
                             results_dict[oxy_val]['error'] = str(e)
             
             print()
+            sys.stdout.flush()
             
             # ========== PHASE 4: PROCESS RIXS RESULTS ==========
             print(f">>> PHASE 4: Processing RIXS results...")
+            sys.stdout.flush()
             print()
             
             for idx, oxy_val in sorted_results:

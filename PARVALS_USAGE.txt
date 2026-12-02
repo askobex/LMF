@@ -1,0 +1,162 @@
+================================================================================
+ParVals.txt USAGE - Single File for All Calculations
+================================================================================
+
+LOAD PRIORITY (in order):
+1. ParVals_iteration_checkpoint.txt (if exists - last saved iteration)
+2. ParVals.txt (if exists - user parameters)
+3. Script defaults (if no file exists)
+
+================================================================================
+FORMAT 1: Single Oxidation State (or same params for all)
+================================================================================
+
+Just list parameters, NO "oxy = " markers:
+
+    Udd 6.5
+    F2dd 12.0
+    F4dd 7.9
+    XAS 0
+    Delta 2.5
+    RIXS 8500
+
+Result: Same parameters used for ALL oxidation states
+
+================================================================================
+FORMAT 2: Multi-Oxidation with Different Parameters
+================================================================================
+
+Use "oxy = X" markers to separate sections:
+
+    # Global parameters (apply to all oxy states)
+    Udd 6.5
+    F2dd 12.0
+    F4dd 7.9
+    XAS 0
+    
+    oxy = 2
+    Delta 2.5
+    
+    oxy = 3
+    Delta 2.3
+
+Result:
+  - oxy=2: Uses Udd=6.5, F2dd=12.0, F4dd=7.9, XAS=0, Delta=2.5
+  - oxy=3: Uses Udd=6.5, F2dd=12.0, F4dd=7.9, XAS=0, Delta=2.3
+
+================================================================================
+CHECKPOINT RECOVERY WORKFLOW
+================================================================================
+
+1. START CALCULATION:
+   $ python QuantyFittingLF.py
+   
+   If ParVals.txt exists:
+     >>> Loading parameters from: ParVals.txt
+   
+   If only script defaults exist:
+     (no parameter file message)
+
+2. DURING CALCULATION:
+   After each iteration, checkpoint is auto-saved:
+     >>> Saved iteration checkpoint to: ParVals_iteration_checkpoint.txt
+
+3. INTERRUPT & RESTART:
+   
+   Option A - Just restart (auto-loads checkpoint):
+     $ python QuantyFittingLF.py
+     >>> Found checkpoint file: ParVals_iteration_checkpoint.txt
+     >>> Loading parameters from last iteration...
+   
+   Option B - Modify checkpoint then restart:
+     - Edit ParVals_iteration_checkpoint.txt
+     - Copy to ParVals.txt
+     - Delete ParVals_iteration_checkpoint.txt
+     - Restart: now uses ParVals.txt as base
+   
+   Option C - Use checkpoint for new run:
+     - Copy ParVals_iteration_checkpoint.txt to ParVals.txt
+     - Delete ParVals_iteration_checkpoint.txt
+     - Modify ParVals.txt as needed
+     - Next run starts from your modified parameters
+
+================================================================================
+OUTPUT FILES
+================================================================================
+
+All Quanty output goes to: py*.out
+
+NO separate log files created:
+  ✗ quanty_oxy*.log (removed)
+  ✗ ParVals_oxy*.txt (removed)
+  ✗ ParVals_oxy*_checkpoint.txt (removed)
+
+Standard output stream contains:
+  - Progress messages
+  - Parameter loading info
+  - Quanty run output
+  - Results and calculations
+
+================================================================================
+EXAMPLES
+================================================================================
+
+Example 1: Single Oxidation State (Ni2+)
+----
+    Udd 6.5
+    F2dd 12.0
+    F4dd 7.9
+    XAS 0
+    RIXS 8500
+
+Example 2: Multi-Oxidation with same params
+----
+    # This works identically to Example 1
+    # Just list parameters, system auto-applies to all oxy states
+    Udd 6.5
+    F2dd 12.0
+    F4dd 7.9
+    XAS 0
+    RIXS 8500
+
+Example 3: Multi-Oxidation with different Delta (Ni2+ vs Ni3+)
+----
+    Udd 6.5
+    F2dd 12.0
+    F4dd 7.9
+    XAS 0
+    RIXS 8500
+    
+    oxy = 2
+    Delta 2.5
+    
+    oxy = 3
+    Delta 2.3
+
+Example 4: Restart from checkpoint with modified Delta
+----
+    # 1. After interrupting run, ParVals_iteration_checkpoint.txt contains:
+    # Iteration 50 - Multi-Oxidation-State Fit
+    # Udd 6.45
+    # F2dd 11.98
+    # ...
+    # oxy = 2
+    # oxy = 3
+    
+    # 2. Edit checkpoint, change Delta values:
+    # Udd 6.45
+    # F2dd 11.98
+    # XAS 0
+    # 
+    # oxy = 2
+    # Delta 2.4
+    # 
+    # oxy = 3
+    # Delta 2.2
+    
+    # 3. Copy to ParVals.txt and restart:
+    $ cp ParVals_iteration_checkpoint.txt ParVals.txt
+    $ rm ParVals_iteration_checkpoint.txt
+    $ python QuantyFittingLF.py
+
+================================================================================

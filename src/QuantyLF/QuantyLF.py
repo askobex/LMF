@@ -255,7 +255,6 @@ class QuantyLF:
         
         # Write broadening parameters
         self.__write_broadening_to_file__(f, "XAS")
-        self.__write_broadening_to_file__(f, "RIXS")
         
         f.write("XAS 0\n")
         f.close()
@@ -470,6 +469,9 @@ class QuantyLF:
             par_file = "ParVals.txt"
             with open(par_file, "w") as f:
                 for i, name in enumerate(parNames):
+                    # Skip RIXS parameters when not in RIXS mode
+                    if name == "RIXS" and not use_rixs:
+                        continue
                     if not name.startswith('OxyWeight_'):
                         # If calculating RIXS with an XAS shift, apply shift to RIXS resonance energy
                         if use_rixs and xas_shift is not None and name == "RIXS":
@@ -485,7 +487,9 @@ class QuantyLF:
                             f.write(f"{name} {parVals[i]}\n")
                 # Write broadening parameters
                 self.__write_broadening_to_file__(f, "XAS")
-                self.__write_broadening_to_file__(f, "RIXS")
+                # Only write RIXS broadening if in RIXS mode
+                if use_rixs:
+                    self.__write_broadening_to_file__(f, "RIXS")
                 # Always enable XAS calculation (Quanty needs this parameter to calculate XAS)
                 f.write("XAS 0\n")
             
@@ -579,6 +583,13 @@ class QuantyLF:
         """
         global lsiter
         
+        # Update par_list with current fitted parameter values from optimizer
+        # This ensures that each iteration uses the latest optimized values
+        for k, v in pars.items():
+            for i, par in enumerate(allPars):
+                if par[0] == v.name and par[4] == 1:  # Only update fitted parameters
+                    allPars[i] = (par[0], v.value, par[2], par[3], par[4])
+        
         # Get weights for each oxidation state
         weights = self._get_oxidation_state_weights(pars)
         
@@ -611,6 +622,14 @@ class QuantyLF:
             
             # Write global parameters (apply to all oxidation states)
             # Note: Delta is handled per-oxidation-state if multi-oxy mode
+            # Find Delta parameter index before writing
+            delta_idx = None
+            if self.use_multi_oxy:
+                try:
+                    delta_idx = parNames.index("Delta")
+                except ValueError:
+                    pass
+            
             for i, name in enumerate(parNames):
                 # Skip Delta in global section if using multi-oxy (write per-oxy instead)
                 if self.use_multi_oxy and name == "Delta":
@@ -623,13 +642,6 @@ class QuantyLF:
             # Write per-oxidation-state parameters (Delta and weights for each oxy)
             if self.use_multi_oxy:
                 f.write(f"\n# Per-oxidation-state parameters (override global)\n")
-                
-                # Find Delta parameter index if it exists
-                delta_idx = None
-                try:
-                    delta_idx = parNames.index("Delta")
-                except ValueError:
-                    pass
                 
                 for idx, (oxy_val, _) in enumerate(self.oxidation_states):
                     f.write(f"\noxy = {oxy_val}\n")

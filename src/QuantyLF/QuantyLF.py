@@ -439,27 +439,17 @@ class QuantyLF:
                     f"Temp dir contents: {os.listdir(temp_dir)}"
                 )
             
-            # Run Quanty with output capture for debugging
-            quanty_log_file = os.path.join(temp_dir, f"quanty_oxy{int(oxy_val)}.log")
-            with open(quanty_log_file, "w") as log_file:
-                result = subprocess.call(
-                    [self.__get_quanty_command__(), quanty_filename],
-                    stdout=log_file,
-                    stderr=subprocess.STDOUT
-                )
+            # Run Quanty - output goes to stdout (captured in py*.out)
+            print(f"    >>> Running Quanty for oxy={oxy_val}...")
+            sys.stdout.flush()
+            
+            result = subprocess.call(
+                [self.__get_quanty_command__(), quanty_filename]
+            )
             
             if result != 0:
-                # Read the log to see what went wrong
-                with open(quanty_log_file, "r") as log_file:
-                    log_content = log_file.read()
-                print(f"\nWARNING: Quanty failed for oxy={oxy_val} with exit code {result}")
-                print(f"Log file: {quanty_log_file}")
-                # Print last 20 lines of log for debugging
-                log_lines = log_content.split('\n')
-                print("Last lines of Quanty output:")
-                for line in log_lines[-20:]:
-                    if line.strip():
-                        print(f"  {line}")
+                print(f"\n    WARNING: Quanty failed for oxy={oxy_val} with exit code {result}")
+                sys.stdout.flush()
             
             # Load results
             results_dict = {
@@ -468,20 +458,13 @@ class QuantyLF:
                 'xas_calc': None,
                 'rixs_calc': None,
                 'error': None,
-                'temp_dir': temp_dir,
-                'quanty_log': quanty_log_file
+                'temp_dir': temp_dir
             }
             
             try:
                 results_dict['xas_calc'] = np.loadtxt(os.path.join(temp_dir, "XAS_Calc.dat"))
             except Exception as e:
-                # Read quanty log to include in error message
-                try:
-                    with open(quanty_log_file, "r") as log_file:
-                        log_tail = '\n'.join(log_file.read().split('\n')[-5:])
-                        results_dict['error'] = f"Failed to load XAS for oxy={oxy_val}: {e}\nQuanty output: {log_tail}"
-                except:
-                    results_dict['error'] = f"Failed to load XAS for oxy={oxy_val}: {e}"
+                results_dict['error'] = f"Failed to load XAS for oxy={oxy_val}: {e}"
                 return results_dict
             
             # Load RIXS if needed
@@ -489,13 +472,7 @@ class QuantyLF:
                 try:
                     results_dict['rixs_calc'] = np.loadtxt(os.path.join(temp_dir, "RIXS_Calc.dat"))
                 except Exception as e:
-                    # Read quanty log to include in error message
-                    try:
-                        with open(quanty_log_file, "r") as log_file:
-                            log_tail = '\n'.join(log_file.read().split('\n')[-5:])
-                            results_dict['error'] = f"Failed to load RIXS for oxy={oxy_val}: {e}\nQuanty output: {log_tail}"
-                    except:
-                        results_dict['error'] = f"Failed to load RIXS for oxy={oxy_val}: {e}"
+                    results_dict['error'] = f"Failed to load RIXS for oxy={oxy_val}: {e}"
             
             return results_dict
         
@@ -510,14 +487,8 @@ class QuantyLF:
             }
         
         finally:
-            # Copy diagnostic files back to original directory before cleanup
+            # List what files were created in temp_dir for debugging
             try:
-                if os.path.exists(quanty_log_file):
-                    dest_log = os.path.join(orig_dir, f"Quanty_oxy{int(oxy_val)}.log")
-                    import shutil
-                    shutil.copy(quanty_log_file, dest_log)
-                    
-                # List what files were created in temp_dir for debugging
                 if os.path.exists(temp_dir):
                     files_created = os.listdir(temp_dir)
                     print(f"    DEBUG: Quanty output for oxy={oxy_val}:")
@@ -530,7 +501,7 @@ class QuantyLF:
                     else:
                         print(f"      - (no files created)")
             except Exception as debug_e:
-                print(f"    Note: Could not list diagnostic files: {debug_e}")
+                print(f"    Note: Could not list files: {debug_e}")
             
             os.chdir(orig_dir)
 

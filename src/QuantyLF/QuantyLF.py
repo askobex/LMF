@@ -1376,7 +1376,41 @@ class QuantyLF:
     mode: str
         "XAS" or "RIXS". If "XAS", only the XAS data is fitted. If "RIXS", both XAS and RIXS data is fitted
     """
-    def fit(self, type):        
+    def fit(self, type):
+        # Reload parameters from ParVals.txt to continue from previous optimization
+        # This ensures that if fit() is called multiple times, each call uses the
+        # optimized values from the previous fit as starting point
+        self.__read_par_file__()
+        
+        # Update par_list with loaded values from ParVals.txt
+        # This allows restart from optimized parameters across multiple fit() calls
+        for i, par in enumerate(self.par_list):
+            name = par[0]
+            
+            # Check for oxidation-state-specific override first
+            current_oxy = None
+            for j, p in enumerate(self.par_list):
+                if p[0] == 'oxy':
+                    current_oxy = p[1]
+                    break
+            
+            if current_oxy is not None and current_oxy in self.file_par_dict_oxy:
+                if name in self.file_par_dict_oxy[current_oxy]:
+                    try:
+                        new_val = float(self.file_par_dict_oxy[current_oxy][name])
+                        self.par_list[i] = (par[0], new_val, par[2], par[3], par[4])
+                        continue
+                    except (ValueError, TypeError):
+                        pass
+            
+            # Fall back to global parameter value
+            if name in self.file_par_dict:
+                try:
+                    new_val = float(self.file_par_dict[name])
+                    self.par_list[i] = (par[0], new_val, par[2], par[3], par[4])
+                except (ValueError, TypeError):
+                    pass
+        
         self.__fit_pars__(type)
 
     """

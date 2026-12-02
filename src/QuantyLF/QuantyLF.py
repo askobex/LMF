@@ -421,10 +421,36 @@ class QuantyLF:
                 self.__write_broadening_to_file__(f, "XAS")
                 self.__write_broadening_to_file__(f, "RIXS")
             
-            # Run Quanty
-            result = subprocess.call([self.__get_quanty_command__(), quanty_filename])
+            # Verify quanty script exists before running
+            quanty_path = os.path.join(temp_dir, quanty_filename)
+            if not os.path.exists(quanty_path):
+                raise FileNotFoundError(
+                    f"Quanty script not found at {quanty_path}\n"
+                    f"Source was: {quanty_src}\n"
+                    f"Temp dir contents: {os.listdir(temp_dir)}"
+                )
+            
+            # Run Quanty with output capture for debugging
+            quanty_log_file = os.path.join(temp_dir, f"quanty_oxy{int(oxy_val)}.log")
+            with open(quanty_log_file, "w") as log_file:
+                result = subprocess.call(
+                    [self.__get_quanty_command__(), quanty_filename],
+                    stdout=log_file,
+                    stderr=subprocess.STDOUT
+                )
+            
             if result != 0:
-                print(f"WARNING: Quanty failed for oxy={oxy_val}")
+                # Read the log to see what went wrong
+                with open(quanty_log_file, "r") as log_file:
+                    log_content = log_file.read()
+                print(f"\nWARNING: Quanty failed for oxy={oxy_val} with exit code {result}")
+                print(f"Log file: {quanty_log_file}")
+                # Print last 20 lines of log for debugging
+                log_lines = log_content.split('\n')
+                print("Last lines of Quanty output:")
+                for line in log_lines[-20:]:
+                    if line.strip():
+                        print(f"  {line}")
             
             # Load results
             results_dict = {
@@ -433,13 +459,20 @@ class QuantyLF:
                 'xas_calc': None,
                 'rixs_calc': None,
                 'error': None,
-                'temp_dir': temp_dir
+                'temp_dir': temp_dir,
+                'quanty_log': quanty_log_file
             }
             
             try:
                 results_dict['xas_calc'] = np.loadtxt(os.path.join(temp_dir, "XAS_Calc.dat"))
             except Exception as e:
-                results_dict['error'] = f"Failed to load XAS for oxy={oxy_val}: {e}"
+                # Read quanty log to include in error message
+                try:
+                    with open(quanty_log_file, "r") as log_file:
+                        log_tail = '\n'.join(log_file.read().split('\n')[-5:])
+                        results_dict['error'] = f"Failed to load XAS for oxy={oxy_val}: {e}\nQuanty output: {log_tail}"
+                except:
+                    results_dict['error'] = f"Failed to load XAS for oxy={oxy_val}: {e}"
                 return results_dict
             
             # Load RIXS if needed
@@ -447,7 +480,13 @@ class QuantyLF:
                 try:
                     results_dict['rixs_calc'] = np.loadtxt(os.path.join(temp_dir, "RIXS_Calc.dat"))
                 except Exception as e:
-                    results_dict['error'] = f"Failed to load RIXS for oxy={oxy_val}: {e}"
+                    # Read quanty log to include in error message
+                    try:
+                        with open(quanty_log_file, "r") as log_file:
+                            log_tail = '\n'.join(log_file.read().split('\n')[-5:])
+                            results_dict['error'] = f"Failed to load RIXS for oxy={oxy_val}: {e}\nQuanty output: {log_tail}"
+                    except:
+                        results_dict['error'] = f"Failed to load RIXS for oxy={oxy_val}: {e}"
             
             return results_dict
         
@@ -462,6 +501,21 @@ class QuantyLF:
             }
         
         finally:
+            # Copy diagnostic files back to original directory before cleanup
+            try:
+                if os.path.exists(quanty_log_file):
+                    dest_log = os.path.join(orig_dir, f"Quanty_oxy{int(oxy_val)}.log")
+                    import shutil
+                    shutil.copy(quanty_log_file, dest_log)
+                    
+                # List what files were created in temp_dir
+                if os.path.exists(temp_dir):
+                    files_created = os.listdir(temp_dir)
+                    if files_created:
+                        print(f"    DEBUG: Files in temp_dir for oxy={oxy_val}: {files_created}")
+            except Exception as debug_e:
+                print(f"    Note: Could not copy diagnostic files: {debug_e}")
+            
             os.chdir(orig_dir)
 
     def __quanty_res_multi_oxy__(self, pars, allPars, type):

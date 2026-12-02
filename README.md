@@ -485,7 +485,6 @@ To develop new cases, the structure of the other `.lua`-files can be used. Clone
 Multi-oxidation-state fitting allows fitting experimental XAS/RIXS spectra as a weighted blend of multiple oxidation states. This is useful when experimental data contains contributions from multiple oxidation states that coexist in the sample.
 
 ### Key Concepts
-
 **Fitted vs Fixed Weights**
 - **Fitted weight** (`weight=None`): The weight is optimized during fitting to best match experimental data
 - **Fixed weight** (`weight=0.3`): The weight is set to a fixed value and not optimized

@@ -1149,32 +1149,32 @@ class QuantyLF:
         """
         Get weights for each oxidation state.
         Priority:
-        1. Fitted OxyWeight_X parameters (from lmfit)
-        2. Weight parameters from ParVals.txt per-oxy sections
+        1. Weight parameters from ParVals.txt per-oxy sections (highest priority - loaded from file)
+        2. Fitted OxyWeight_X parameters (from lmfit)
         3. Static weights provided at initialization
         4. Equal weighting (fallback)
         """
         weights = []
         
         for oxy_val, static_weight in self.oxidation_states:
-            if static_weight is not None:
-                # Static weight provided at initialization
+            # Check if weight was loaded from ParVals.txt per-oxy section (HIGHEST PRIORITY)
+            if oxy_val in self.file_par_dict_oxy and "Weight" in self.file_par_dict_oxy[oxy_val]:
+                try:
+                    weights.append(float(self.file_par_dict_oxy[oxy_val]["Weight"]))
+                    continue
+                except (ValueError, KeyError):
+                    pass
+            
+            # Then check fitted parameters
+            weight_name = f"OxyWeight_{int(oxy_val)}"
+            if weight_name in pars:
+                weights.append(pars[weight_name].value)
+            # Then check static weight from initialization
+            elif static_weight is not None:
                 weights.append(static_weight)
             else:
-                # Weight is being fitted - check fitted parameters first
-                weight_name = f"OxyWeight_{int(oxy_val)}"
-                if weight_name in pars:
-                    weights.append(pars[weight_name].value)
-                # Check if weight was loaded from ParVals.txt per-oxy section
-                elif oxy_val in self.file_par_dict_oxy and "Weight" in self.file_par_dict_oxy[oxy_val]:
-                    try:
-                        weights.append(float(self.file_par_dict_oxy[oxy_val]["Weight"]))
-                    except (ValueError, KeyError):
-                        # Fallback to equal weighting
-                        weights.append(1.0 / self.num_oxy_states)
-                else:
-                    # Fallback to equal weighting
-                    weights.append(1.0 / self.num_oxy_states)
+                # Fallback to equal weighting
+                weights.append(1.0 / self.num_oxy_states)
         
         # Normalize to sum to 1
         total = sum(weights)

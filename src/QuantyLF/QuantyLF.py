@@ -47,7 +47,7 @@ class QuantyLF:
 
     def __read_par_file__(self):
         """
-        Load parameters from ParVals.txt (or checkpoint file) if available.
+        Load parameters from ParVals.txt if available.
         
         Supported formats:
         
@@ -76,24 +76,13 @@ class QuantyLF:
         Global parameters (before first oxy marker) apply to all oxidation states.
         Per-oxidation-state parameters override global ones for that specific oxy.
         
-        Priority order:
-        1. ParVals_iteration_checkpoint.txt (from previous run)
-        2. ParVals.txt (user parameters or converted checkpoint)
-        3. Script defaults (if no file exists)
+        File is updated after each iteration (same as single-oxidation mode).
         """
-        par_file_to_use = None
         
-        # Check for checkpoint file first (indicates interrupted/continuing calculation)
-        checkpoint_file = "ParVals_iteration_checkpoint.txt"
-        if isfile(checkpoint_file):
-            par_file_to_use = checkpoint_file
-            print(f">>> Found checkpoint file: {checkpoint_file}")
-            print(f"    Loading parameters from last iteration...")
-        elif isfile(self.par_file):
-            par_file_to_use = self.par_file
-            print(f">>> Loading parameters from: {par_file_to_use}")
-        else:
+        if not isfile(self.par_file):
             return
+        
+        print(f">>> Loading parameters from: {self.par_file}")
         
         # Parse file with support for "oxy = X" markers
         self.file_par_dict = {}  # Global/default parameters
@@ -101,7 +90,7 @@ class QuantyLF:
         
         current_oxy = None  # Track which oxidation state we're parsing
         
-        with open(par_file_to_use) as f:
+        with open(self.par_file) as f:
             lines = f.readlines()
             for line in lines:
                 line = line.strip()
@@ -476,6 +465,7 @@ class QuantyLF:
                 shutil.copytree(utils_src, utils_dst)
             
             # Write parameter file (Lua script expects ParVals.txt)
+            # For multi-oxidation mode, apply per-oxy-state overrides (e.g., Delta)
             par_file = "ParVals.txt"
             with open(par_file, "w") as f:
                 for i, name in enumerate(parNames):
@@ -484,6 +474,12 @@ class QuantyLF:
                         if use_rixs and xas_shift is not None and name == "RIXS":
                             shifted_rixs = parVals[i] - xas_shift
                             f.write(f"{name} {shifted_rixs}\n")
+                        # Apply per-oxy-state Delta override if available
+                        elif name == "Delta" and oxy_val in self.file_par_dict_oxy:
+                            if "Delta" in self.file_par_dict_oxy[oxy_val]:
+                                f.write(f"{name} {self.file_par_dict_oxy[oxy_val]['Delta']}\n")
+                            else:
+                                f.write(f"{name} {parVals[i]}\n")
                         else:
                             f.write(f"{name} {parVals[i]}\n")
                 # Write broadening parameters
@@ -606,30 +602,44 @@ class QuantyLF:
         # Save parameter checkpoint for recovery (overwrites previous)
         # Format: Multi-oxidation checkpoint with per-oxy-state parameters
         import os
-        checkpoint_file = os.path.join(os.getcwd(), "ParVals_iteration_checkpoint.txt")
-        with open(checkpoint_file, "w") as f:
+        # Save parameters to ParVals.txt (overwrites after each iteration, same as single mode)
+        par_file = os.path.join(os.getcwd(), "ParVals.txt")
+        with open(par_file, "w") as f:
             f.write(f"# Iteration {lsiter} - Multi-Oxidation-State Fit\n")
-            f.write(f"# Format: Global parameters, then per-oxidation-state parameters\n")
-            f.write(f"# To restart: load this file or convert to ParVals.txt\n\n")
+            f.write(f"# Global parameters (apply to all oxidation states)\n\n")
             
             # Write global parameters (apply to all oxidation states)
-            f.write(f"# ===== Common parameters for all oxidation states =====\n")
+            # Note: Delta is handled per-oxidation-state if multi-oxy mode
             for i, name in enumerate(parNames):
+                # Skip Delta in global section if using multi-oxy (write per-oxy instead)
+                if self.use_multi_oxy and name == "Delta":
+                    continue
                 f.write(f"{name} {parVals[i]}\n")
             
-            # Write per-oxidation-state parameters
-            f.write(f"\n# ===== Per-oxidation-state parameters =====\n")
-            for idx, (oxy_val, _) in enumerate(self.oxidation_states):
-                f.write(f"\n# Oxidation state oxy={oxy_val}\n")
-                f.write(f"oxy = {oxy_val}\n")
-                # Can add per-oxy-state specific parameters here (e.g., Delta_2, Delta_3)
-                # For now, all parameters are global
+            # Write per-oxidation-state parameters (Delta for each oxy)
+            if self.use_multi_oxy:
+                f.write(f"\n# Per-oxidation-state parameters (override global)\n")
                 
-            f.write(f"\n# ===== Oxidation State Weights (not fitted, informational) =====\n")
+                # Find Delta parameter index if it exists
+                delta_idx = None
+                try:
+                    delta_idx = parNames.index("Delta")
+                except ValueError:
+                    pass
+                
+                for idx, (oxy_val, _) in enumerate(self.oxidation_states):
+                    f.write(f"\noxy = {oxy_val}\n")
+                    # Write Delta for this oxidation state if it exists
+                    if delta_idx is not None:
+                        f.write(f"Delta {parVals[delta_idx]}\n")
+                        # TODO: In future, could have Delta_oxy2, Delta_oxy3 for different values per oxy
+                
+            f.write(f"\n# Oxidation State Weights (informational only)\n")
             for idx, (oxy_val, _) in enumerate(self.oxidation_states):
                 f.write(f"# OxyWeight_{int(oxy_val)}: {weights[idx]:.6f}\n")
-        print(f">>> Saved iteration checkpoint to: {checkpoint_file}")
-        print(f"    Parameters updated for iteration {lsiter}")
+        
+        print(f">>> Saved parameters to: {par_file}")
+        print(f"    Iteration {lsiter} parameters updated")
         
         # ========== TWO-PHASE EXECUTION FOR MULTI-OXIDATION ==========
         # Phase 1: Calculate XAS for all oxidation states in parallel

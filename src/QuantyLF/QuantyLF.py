@@ -46,15 +46,37 @@ class QuantyLF:
         self.__read_par_file__()
 
     def __read_par_file__(self):
-        # check if the file exists
-        if not isfile(self.par_file):
+        """
+        Load parameters from file in priority order:
+        1. ParVals_iteration_checkpoint.txt (multi-oxidation last iteration)
+        2. ParVals.txt (user's saved parameters)
+        
+        This allows restarting calculations from the last saved state.
+        """
+        par_file_to_use = None
+        
+        # Check for checkpoint file first (indicates interrupted/continuing calculation)
+        checkpoint_file = "ParVals_iteration_checkpoint.txt"
+        if isfile(checkpoint_file):
+            par_file_to_use = checkpoint_file
+            print(f">>> Found checkpoint file: {checkpoint_file}")
+            print(f"    Loading parameters from last iteration...")
+        elif isfile(self.par_file):
+            par_file_to_use = self.par_file
+        else:
             return
-
-        with open(self.par_file) as f:
+        
+        with open(par_file_to_use) as f:
             lines = f.readlines()
             for line in lines:
-                line = line.split(maxsplit=1)
-                self.file_par_dict[line[0]] = line[1].strip()
+                # Skip comments and empty lines
+                line = line.strip()
+                if not line or line.startswith('#'):
+                    continue
+                
+                parts = line.split(maxsplit=1)
+                if len(parts) >= 2:
+                    self.file_par_dict[parts[0]] = parts[1].strip()
 
     '''
     Search through all parameters for alls matches for given name.

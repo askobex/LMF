@@ -988,6 +988,14 @@ class QuantyLF:
 
         print("Final values: ")
         print(res.params)
+        
+        # Update self.par_list with the final fitted parameter values
+        # This ensures that subsequent iterations or restarts use the optimized values
+        for k, v in res.params.items():
+            for i, par in enumerate(self.par_list):
+                if par[0] == v.name and par[4] == 1:  # Only update fitted parameters
+                    self.par_list[i] = (par[0], v.value, par[2], par[3], par[4])
+
 
 
 

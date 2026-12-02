@@ -1,0 +1,64 @@
+# Example ParVals.txt file for Multi-Oxidation State Calculations
+# 
+# Format: This file supports BOTH single and multi-oxidation parameters
+# 
+# 1. SINGLE OXIDATION STATE (backward compatible):
+#    Just list parameters, no "oxy = " markers
+#    Same parameters apply to all oxidation states
+# 
+# 2. MULTI-OXIDATION STATE (new format):
+#    Use "oxy = X" markers to separate per-oxidation-state parameters
+#    Global parameters are inherited by all oxidation states
+#    Per-oxidation-state parameters override global ones
+#
+# =====================================================================
+# Global parameters (apply to all oxidation states)
+# =====================================================================
+
+Udd 6.5
+F2dd 12.0
+F4dd 7.9
+XAS 0
+
+# =====================================================================
+# Oxidation state 2+ parameters
+# =====================================================================
+
+oxy = 2
+# Using global parameters above for oxy=2
+# Optionally override with per-oxy parameters:
+# Delta 2.5
+
+# =====================================================================
+# Oxidation state 3+ parameters
+# =====================================================================
+
+oxy = 3
+# Using global parameters above for oxy=3
+# Different charge transfer for oxy=3:
+Delta 2.3
+
+# =====================================================================
+# 
+# HOW TO USE:
+#
+# 1. Single oxidation calculation (unchanged):
+#    - Just use ParVals.txt with parameters only
+#    - No "oxy = " markers needed
+#
+# 2. Multi-oxidation with same parameters:
+#    - Create ParVals.txt with parameters only
+#    - System automatically uses same params for all oxy states
+#
+# 3. Multi-oxidation with different parameters per oxy:
+#    - Create ParVals.txt with "oxy = X" sections as shown above
+#    - Global parameters: common to all oxidation states
+#    - Per-oxy parameters: specific to each oxidation state
+#
+# 4. Checkpoint recovery:
+#    - System creates ParVals_iteration_checkpoint.txt automatically
+#    - Includes all parameters from iteration N
+#    - Restart calculation - it loads checkpoint automatically
+#    - Or convert checkpoint to ParVals.txt for manual restart
+#
+# =====================================================================

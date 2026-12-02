@@ -34,6 +34,7 @@ class QuantyLF:
         self.par_list = []
         self.par_file = 'ParVals.txt'
         self.file_par_dict = {}
+        self.file_par_dict_oxy = {}  # Per-oxidation-state parameters
         
         # Multi-oxidation-state support
         self.oxidation_states = []  # List of (oxy_value, weight) tuples
@@ -47,11 +48,40 @@ class QuantyLF:
 
     def __read_par_file__(self):
         """
-        Load parameters from file in priority order:
-        1. ParVals_iteration_checkpoint.txt (multi-oxidation last iteration)
-        2. ParVals.txt (user's saved parameters)
+        Load parameters from files in priority order:
+        1. ParVals_iteration_checkpoint.txt or ParVals.txt with "oxy = *" markers
+        2. ParVals.txt (supports both single and multi-oxidation formats)
         
-        This allows restarting calculations from the last saved state.
+        Formats supported:
+        
+        Single oxidation state (backward compatible):
+        ----
+        Udd 6.5
+        F2dd 12.0
+        Delta 2.5
+        XAS 0
+        ----
+        
+        Multi-oxidation state (new format with oxy markers):
+        ----
+        oxy = 2
+        Udd 6.5
+        F2dd 12.0
+        Delta 2.5
+        XAS 0
+        
+        oxy = 3
+        Udd 6.5
+        F2dd 12.0
+        Delta 2.3
+        XAS 0
+        ----
+        
+        This allows:
+        - Single file for all oxidation states
+        - Checkpoint recovery with multi-oxidation parameters
+        - Different parameters for different oxidation states (e.g., Delta)
+        - Backward compatibility with single-parameter files
         """
         par_file_to_use = None
         
@@ -66,17 +96,58 @@ class QuantyLF:
         else:
             return
         
+        # Parse file with support for "oxy = *" markers
+        self.file_par_dict = {}  # Global/default parameters
+        self.file_par_dict_oxy = {}  # {oxy_value: {param_name: value}}
+        
+        current_oxy = None  # Track which oxidation state we're parsing
+        
         with open(par_file_to_use) as f:
             lines = f.readlines()
             for line in lines:
-                # Skip comments and empty lines
                 line = line.strip()
+                
+                # Skip comments and empty lines
                 if not line or line.startswith('#'):
                     continue
                 
+                # Check for oxidation state marker
+                if line.startswith("oxy"):
+                    parts = line.split('=')
+                    if len(parts) == 2:
+                        try:
+                            current_oxy = float(parts[1].strip())
+                            if current_oxy not in self.file_par_dict_oxy:
+                                self.file_par_dict_oxy[current_oxy] = {}
+                            continue
+                        except ValueError:
+                            pass
+                
+                # Parse parameter line
                 parts = line.split(maxsplit=1)
                 if len(parts) >= 2:
-                    self.file_par_dict[parts[0]] = parts[1].strip()
+                    param_name = parts[0]
+                    param_val = parts[1].strip()
+                    
+                    # Store in appropriate dictionary
+                    if current_oxy is not None:
+                        # Store in oxidation-state-specific dict
+                        self.file_par_dict_oxy[current_oxy][param_name] = param_val
+                    else:
+                        # Store in global dict (applies to all oxy states)
+                        self.file_par_dict[param_name] = param_val
+        
+        # Debug output
+        if self.file_par_dict:
+            print(f">>> Global parameters loaded from {par_file_to_use}:")
+            for name, val in sorted(self.file_par_dict.items()):
+                print(f"    {name} = {val}")
+        
+        if self.file_par_dict_oxy:
+            for oxy_val in sorted(self.file_par_dict_oxy.keys()):
+                print(f">>> Oxidation state oxy={oxy_val} parameters:")
+                for name, val in sorted(self.file_par_dict_oxy[oxy_val].items()):
+                    print(f"    {name} = {val}")
 
     '''
     Search through all parameters for alls matches for given name.
@@ -556,14 +627,28 @@ class QuantyLF:
                 parVals.append(v.value)
         
         # Save parameter checkpoint for recovery (overwrites previous)
+        # Format: Multi-oxidation checkpoint with per-oxy-state parameters
         import os
         checkpoint_file = os.path.join(os.getcwd(), "ParVals_iteration_checkpoint.txt")
         with open(checkpoint_file, "w") as f:
             f.write(f"# Iteration {lsiter} - Multi-Oxidation-State Fit\n")
-            f.write(f"# Common parameters for all oxidation states\n")
+            f.write(f"# Format: Global parameters, then per-oxidation-state parameters\n")
+            f.write(f"# To restart: load this file or convert to ParVals.txt\n\n")
+            
+            # Write global parameters (apply to all oxidation states)
+            f.write(f"# ===== Common parameters for all oxidation states =====\n")
             for i, name in enumerate(parNames):
                 f.write(f"{name} {parVals[i]}\n")
-            f.write(f"\n# Oxidation State Weights\n")
+            
+            # Write per-oxidation-state parameters
+            f.write(f"\n# ===== Per-oxidation-state parameters =====\n")
+            for idx, (oxy_val, _) in enumerate(self.oxidation_states):
+                f.write(f"\n# Oxidation state oxy={oxy_val}\n")
+                f.write(f"oxy = {oxy_val}\n")
+                # Can add per-oxy-state specific parameters here (e.g., Delta_2, Delta_3)
+                # For now, all parameters are global
+                
+            f.write(f"\n# ===== Oxidation State Weights (not fitted, informational) =====\n")
             for idx, (oxy_val, _) in enumerate(self.oxidation_states):
                 f.write(f"# OxyWeight_{int(oxy_val)}: {weights[idx]:.6f}\n")
         print(f">>> Saved iteration checkpoint to: {checkpoint_file}")
@@ -1150,21 +1235,50 @@ class QuantyLF:
         List of two values, lower and upper bounds of the parameter
     from_file: bool, optional
         If True (default True), the parameter is read from a file (file value overrides init_val)
+    oxy_val: float, optional
+        Oxidation state value. If provided, looks for parameter in oxidation-state-specific file first.
+        For example, if oxy_val=2.0 and looking for "Vt2g", checks ParVals_oxy2.txt first.
     """
-    def add_par(self, name, init_val, interv = None, from_file = True):
+    def __get_par_value__(self, name, init_val, oxy_val=None, from_file=True, is_numeric=True):
+        """
+        Helper method to get parameter value considering:
+        1. Oxidation-state-specific file (if oxy_val provided)
+        2. Common parameters file
+        3. Script default value
+        
+        Returns: (value, source_description)
+        """
+        if from_file:
+            # Check oxidation-state-specific file first
+            if oxy_val is not None and oxy_val in self.file_par_dict_oxy:
+                if name in self.file_par_dict_oxy[oxy_val]:
+                    val = self.file_par_dict_oxy[oxy_val][name]
+                    return (float(val) if is_numeric else val, f"ParVals_oxy{int(oxy_val)}.txt")
+            
+            # Check common parameters file
+            if name in self.file_par_dict:
+                val = self.file_par_dict[name]
+                return (float(val) if is_numeric else val, "ParVals.txt or checkpoint")
+        
+        # Return script default
+        return (init_val, "script default")
+    
+    def add_par(self, name, init_val, interv = None, from_file = True, oxy_val=None):
         if interv and (interv[1] - interv[0]) < 0:
             raise ValueError("Upper bound of parameter should be greater than lower bound")
 
         low = 0
         high = 0
+        
+        # Get the actual value considering oxy-state-specific files
+        actual_val, source = self.__get_par_value__(name, init_val, oxy_val, from_file, is_numeric=True)
+        
         if interv:
             low = interv[0]
             high = interv[1]
-            if name in self.file_par_dict.keys():
-                init_val = float(self.file_par_dict[name]) if from_file else init_val
+            init_val = actual_val
         else:
-            if name in self.file_par_dict.keys():
-                init_val = self.file_par_dict[name] if from_file else init_val
+            init_val = actual_val
         
         # Validate bounds AFTER determining the actual value to use
         if interv and (init_val < interv[0] or init_val > interv[1]):

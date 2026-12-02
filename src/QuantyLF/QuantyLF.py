@@ -611,6 +611,13 @@ class QuantyLF:
                 parNames.append(v.name)
                 parVals.append(v.value)
         
+        # Print current global fitted parameters
+        print(f"\n>>> Global fitted parameters (iteration {lsiter}):")
+        for k, v in pars.items():
+            if not v.name.startswith('OxyWeight_'):
+                print(f"    {v.name:20s} = {v.value:.6f}")
+        print()
+        
         # Save parameter checkpoint for recovery (overwrites previous)
         # Format: Multi-oxidation checkpoint with per-oxy-state parameters
         import os

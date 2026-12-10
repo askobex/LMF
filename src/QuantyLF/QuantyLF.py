@@ -1,3 +1,6 @@
+"""Original single-state QuantyLF plus multi-oxidation-state nested fitting.
+Keep this file in the original QuantyLF package as QuantyLF.py.
+"""
 #!/usr/bin/python
 import numpy as np
 
@@ -600,286 +603,293 @@ class QuantyLF:
 
         export_par_list = np.asarray(export_par_list)
         np.savetxt('ExportedPars.csv', export_par_list, delimiter=',', fmt="%s")
-
-
-# MULTI-OXIDATION-STATE WRAPPER (uses QuantyLF above)
-"""Synchronized multi-oxidation-state LFMT fitting.
-
-Place alongside the original single.py inside the same QuantyLF Python package.
-The original single-state class remains unchanged. Requires numpy, scipy, lmfit.
-"""
-
-import csv
-import shutil
-import subprocess
-from concurrent.futures import ThreadPoolExecutor
-from pathlib import Path
-
-import lmfit
-import numpy as np
-from scipy.optimize import minimize, least_squares
-
-
+        
+# Multi-state implementation: one shared Powell Hamiltonian optimizer,
+# independent Delta, constrained inner population optimization.
+import csv as _csv
+import shutil as _shutil
+from pathlib import Path as _Path
+from concurrent.futures import ThreadPoolExecutor as _ThreadPoolExecutor
+from scipy.optimize import minimize as _minimize
 
 class MultiQuantyLF(QuantyLF):
-    """One Powell optimizer for shared Hamiltonian parameters and per-state Delta.
-
-    The inner constrained weight fit runs after all Quanty spectra are ready.
-    add_par() follows the original single-file API; Delta is automatically
-    expanded into one parameter per configured oxidation state.
-    """
-
     def __init__(self, output_dir='MultiLFMT_Output'):
         super().__init__()
         self.oxidation_states = []
-        self.output_dir = Path(output_dir).resolve()
-        self.eval_count = 0
-        self.best_error = np.inf
-        self.best_result = None
-        self._initial_xas = None
-        self._initial_rixs = None
+        self.output_dir = _Path(output_dir).resolve()
+        self.evaluations = 0
+        self.best_score = float('inf')
         self.max_workers = None
-        self._original_quanty_path = None
+        self._initial_errors = None
+        self._best_parameters = None
 
-    def add_oxidation_state(self, oxy, delta=None, interv=None):
-        if any(o == oxy for o in self.oxidation_states):
+    def add_oxidation_state(self, oxy, delta, delta_bounds=None,
+                            weight=None, weight_bounds=None, interv=None):
+        """No bounds => fixed. `interv` is a backward-compatible Delta alias.
+
+        weight=None, weight_bounds=None => automatically optimized [0,1].
+        weight=number, weight_bounds=None => fixed.
+        weight=number, weight_bounds=[lo,hi] => optimized.
+        """
+        if interv is not None:
+            if delta_bounds is not None:
+                raise ValueError('Use delta_bounds or interv, not both')
+            delta_bounds = interv
+        oxy = int(oxy)
+        if oxy in [o['oxy'] for o in self.oxidation_states]:
             raise ValueError(f'Duplicate oxidation state {oxy}')
-        if int(oxy) != oxy:
-            raise ValueError('Oxidation states must be integers')
-        self.oxidation_states.append(int(oxy))
-        if delta is not None:
-            self._add_parameter(f'Delta_oxy{int(oxy)}', delta, interv)
+        def validate(value, bounds, label):
+            if not np.isfinite(value):
+                raise ValueError(f'{label} must be finite')
+            if bounds is not None:
+                if len(bounds) != 2 or not (np.isfinite(bounds[0]) and np.isfinite(bounds[1])):
+                    raise ValueError(f'Invalid {label} bounds')
+                if bounds[0] > bounds[1] or not bounds[0] <= value <= bounds[1]:
+                    raise ValueError(f'{label} outside bounds')
+        validate(delta, delta_bounds, 'Delta')
+        if weight is None:
+            if weight_bounds is None:
+                weight_bounds = (0., 1.)
+            weight = 0.5 * (weight_bounds[0] + weight_bounds[1])
+        validate(weight, weight_bounds, 'weight')
+        if not 0 <= weight <= 1:
+            raise ValueError('Weight must be in [0,1]')
+        if weight_bounds is not None and not (0 <= weight_bounds[0] <= weight_bounds[1] <= 1):
+            raise ValueError('Weight bounds must be within [0,1]')
+        self.oxidation_states.append(dict(oxy=oxy, weight=float(weight),
+                                         weight_bounds=weight_bounds))
+        self.par_list.append([f'Delta_oxy{oxy}', float(delta),
+                              delta_bounds[0] if delta_bounds else 0,
+                              delta_bounds[1] if delta_bounds else 0,
+                              int(delta_bounds is not None)])
+        self._check_weights(require_feasible=False)
 
-    def _add_parameter(self, name, init_val, interv):
-        if any(p[0] == name for p in self.par_list):
-            raise ValueError(f'Duplicate parameter {name}')
-        if interv is not None and not interv[0] <= init_val <= interv[1]:
-            raise ValueError(f'{name} initial value outside {interv}')
-        self.par_list.append([name, init_val,
-                              interv[0] if interv is not None else 0,
-                              interv[1] if interv is not None else 0,
-                              int(interv is not None)])
+    def _check_weights(self, require_feasible=True):
+        lows, highs = [], []
+        for state in self.oxidation_states:
+            b = state['weight_bounds']
+            lows.append(state['weight'] if b is None else b[0])
+            highs.append(state['weight'] if b is None else b[1])
+        if require_feasible and (sum(lows) > 1 + 1e-9 or sum(highs) < 1 - 1e-9):
+            raise ValueError('Fixed weights and weight bounds cannot sum to 1')
 
     def add_par(self, name, init_val, interv=None, from_file=True):
-        if name == 'Delta' and self.oxidation_states:
-            for oxy in self.oxidation_states:
-                key = f'Delta_oxy{oxy}'
+        if name == 'oxy':
+            raise ValueError('Use add_oxidation_state; oxy is set for each worker')
+        if name == 'Delta':
+            if not self.oxidation_states:
+                raise ValueError('Add oxidation states before Delta')
+            for state in self.oxidation_states:
+                key = f'Delta_oxy{state["oxy"]}'
                 if not any(p[0] == key for p in self.par_list):
-                    self._add_parameter(key, init_val, interv)
-        else:
-            # Original single-state add_par behavior, including file restart.
-            super().add_par(name, init_val, interv=interv, from_file=from_file)
+                    self.par_list.append([key, init_val,
+                                          interv[0] if interv else 0,
+                                          interv[1] if interv else 0,
+                                          int(interv is not None)])
+            return
+        if any(p[0] == name for p in self.par_list) and name != 'RIXS':
+            raise ValueError(f'Duplicate parameter {name}')
+        super().add_par(name, init_val, interv, from_file)
 
-    def _case_source(self):
-        if self._original_quanty_path is not None:
-            return self._original_quanty_path
-        source = Path(str(self.quanty_file))
-        if not source.is_file():
-            raise FileNotFoundError(f'Quanty Lua case not found: {source}. '
-                                    'Use load_custom_case() with an existing Lua file.')
-        self._original_quanty_path = source.resolve()
-        return self._original_quanty_path
-
-    def _workdir(self, oxy):
-        path = self.output_dir / f'oxy{oxy}'
-        path.mkdir(parents=True, exist_ok=True)
-        return path
-
-    def _run_state(self, oxy, current, rixs=False, xas_shift=0.0):
-        """Original single-file I/O contract: ParVals.txt -> Quanty -> *_Calc.dat.
-
-        Each oxidation state has its own working directory, so there are no
-        cross-state file races. No independent fit is performed here.
-        """
-        folder = self._workdir(oxy)
-        src = self._case_source()
+    def _run_state(self, state, current, rixs=False, shift=0):
+        oxy = state['oxy']
+        folder = self.output_dir / f'oxy{oxy}'
+        folder.mkdir(parents=True, exist_ok=True)
+        src = _Path(str(self.quanty_file)).resolve()
+        if not src.is_file():
+            raise FileNotFoundError(f'Lua case not found: {src}')
         dest = folder / src.name
-        if not dest.exists() or dest.stat().st_mtime_ns != src.stat().st_mtime_ns:
-            shutil.copy2(src, dest)
-        utils = src.parent / 'utils'
-        if utils.is_dir():
-            shutil.copytree(utils, folder / 'utils', dirs_exist_ok=True)
-        params = {name: val for name, val in current.items()
-                  if not name.startswith('Delta_oxy') and name not in ('oxy', 'Delta', 'XAS', 'RIXS')}
-        params['oxy'] = oxy
-        params['Delta'] = current[f'Delta_oxy{oxy}']
-        if rixs:
-            # Preserve the single-file resonance-energy shift convention.
-            energies = [p[1] for p in self.par_list if p[0] == 'RIXS']
-            if not energies:
-                raise ValueError('RIXS fit requested without RIXS energies')
-        parfile = folder / 'ParVals.txt'
-        with parfile.open('w') as f:
-            for name, val in params.items():
-                f.write(f'{name} {val}\n')
+        _shutil.copy2(src, dest)
+        if (src.parent / 'utils').is_dir():
+            _shutil.copytree(src.parent / 'utils', folder / 'utils', dirs_exist_ok=True)
+        values = {k: v for k, v in current.items()
+                  if not k.startswith('Delta_oxy') and k not in ('Delta','oxy','XAS','RIXS')}
+        values['oxy'] = oxy
+        values['Delta'] = current[f'Delta_oxy{oxy}']
+        energies = [p[1] for p in self.par_list if p[0] == 'RIXS']
+        with (folder / 'ParVals.txt').open('w') as f:
+            for k, v in values.items():
+                f.write(f'{k} {v}\n')
             if rixs:
+                if not energies:
+                    raise ValueError('RIXS energies not configured')
                 for energy in energies:
-                    f.write(f'RIXS {energy - xas_shift}\n')
+                    f.write(f'RIXS {energy - shift}\n')
             else:
                 f.write('XAS 0\n')
-        print(f'\n=== Oxidation state {oxy} ({"RIXS" if rixs else "XAS"}) ===', flush=True)
-        for name, val in params.items():
-            print(name, val, flush=True)
+        print(f'===== oxy {oxy}: {"RIXS" if rixs else "XAS"} =====', flush=True)
+        for k, v in values.items(): print(k, v, flush=True)
         command = self.__get_quanty_command__()
-        completed = subprocess.run([command, dest.name], cwd=folder, check=False)
-        if completed.returncode:
-            raise RuntimeError(f'Quanty failed for oxy={oxy}, exit={completed.returncode}')
-        name = 'RIXS_Calc.dat' if rixs else 'XAS_Calc.dat'
-        result_path = folder / name
-        if not result_path.exists():
-            raise FileNotFoundError(f'Quanty did not create {result_path}')
-        data = np.loadtxt(result_path)
-        if data.ndim != 2 or data.shape[1] < 2:
-            raise ValueError(f'Invalid spectrum in {result_path}')
-        return data
+        # Relative custom commands must resolve from the caller's original cwd.
+        if '/' in str(command) or '\\' in str(command):
+            command = str(_Path(command).resolve())
+        proc = subprocess.run([command, dest.name], cwd=str(folder), check=False)
+        if proc.returncode != 0:
+            raise RuntimeError(f'Quanty failed for oxy={oxy} (exit {proc.returncode})')
+        result = folder / ('RIXS_Calc.dat' if rixs else 'XAS_Calc.dat')
+        if not result.is_file():
+            raise FileNotFoundError(result)
+        spec = np.loadtxt(result)
+        if spec.ndim != 2 or spec.shape[1] < 2:
+            raise ValueError(f'Invalid spectrum {result}')
+        return spec
 
-    @staticmethod
-    def _weights(spectra_matrix, target):
-        """Nonnegative, sum-to-one population fit with global amplitude free."""
-        n = spectra_matrix.shape[1]
-        # A global nonnegative amplitude is needed because spectra are in arbitrary units.
-        # NNLS coefficients are converted to fractions; this solves the same
-        # objective as constrained fractions plus a free common amplitude.
-        from scipy.optimize import nnls
-        coefficients, _ = nnls(spectra_matrix, target)
-        amplitude = coefficients.sum()
-        if amplitude <= 1e-14:
-            return np.ones(n) / n, 0.0
-        return coefficients / amplitude, amplitude
-
-    def _run_all(self, current, rixs=False, shift=0.0):
-        workers = self.max_workers or len(self.oxidation_states)
-        with ThreadPoolExecutor(max_workers=max(1, workers)) as pool:
-            futures = [pool.submit(self._run_state, oxy, current, rixs, shift)
-                       for oxy in self.oxidation_states]
+    def _run_all(self, current, rixs=False, shift=0):
+        with _ThreadPoolExecutor(max_workers=self.max_workers or len(self.oxidation_states)) as pool:
+            futures = [pool.submit(self._run_state, state, current, rixs, shift)
+                       for state in self.oxidation_states]
             return [f.result() for f in futures]
 
-    def _objective(self, params, fit_type):
-        self.eval_count += 1
+    def _fit_weights(self, xmat, xobs, rmat=None, robs=None):
+        self._check_weights()
+        states = self.oxidation_states
+        fixed = np.array([s['weight_bounds'] is None for s in states])
+        fixed_vals = np.array([s['weight'] for s in states], dtype=float)
+        free_ids = np.where(~fixed)[0]
+        remaining = 1. - fixed_vals[fixed].sum()
+        if remaining < -1e-9:
+            raise ValueError('Fixed weights exceed 1')
+        bounds = [tuple(states[i]['weight_bounds']) for i in free_ids]
+        initial = np.array([states[i]['weight'] for i in free_ids], dtype=float)
+        def make_weights(free):
+            w = fixed_vals.copy()
+            w[free_ids] = free
+            return w
+        def scale(mat, obs, weights):
+            pred = mat @ weights
+            return max(0., float(np.dot(pred, obs) / max(np.dot(pred, pred), 1e-30)))
+        def loss(w):
+            sx = scale(xmat, xobs, w)
+            ex = np.mean((sx * (xmat @ w) - xobs)**2)
+            if rmat is None:
+                return float(ex)
+            sr = scale(rmat, robs, w)
+            er = np.mean((sr * (rmat @ w) - robs)**2)
+            # Normalize by experimental signal power for balanced XAS/RIXS.
+            return float(.5 * ex / max(np.mean(xobs**2), 1e-30) +
+                         .5 * er / max(np.mean(robs**2), 1e-30))
+        if len(free_ids) == 0:
+            if abs(remaining) > 1e-8:
+                raise ValueError('All fixed weights must sum to 1')
+            weights = fixed_vals
+        elif len(free_ids) == 1:
+            if not bounds[0][0] - 1e-9 <= remaining <= bounds[0][1] + 1e-9:
+                raise ValueError('Remaining weight violates bounds')
+            weights = make_weights([remaining])
+        else:
+            # Find a feasible initial guess with a bounded linear feasibility solve.
+            from scipy.optimize import linprog
+            feasible = linprog(np.zeros(len(free_ids)), A_eq=np.ones((1,len(free_ids))),
+                               b_eq=[remaining], bounds=bounds, method='highs')
+            if not feasible.success:
+                raise ValueError('Weight bounds are infeasible')
+            if abs(initial.sum() - remaining) > 1e-8:
+                initial = feasible.x
+            result = _minimize(lambda v: loss(make_weights(v)), initial,
+                               method='SLSQP', bounds=bounds,
+                               constraints=[{'type':'eq', 'fun':lambda v: v.sum()-remaining}],
+                               options={'ftol':1e-12, 'maxiter':500})
+            if not result.success:
+                raise RuntimeError(f'Weight optimization failed: {result.message}')
+            weights = make_weights(result.x)
+        return weights, scale(xmat, xobs, weights), (scale(rmat, robs, weights) if rmat is not None else None), loss(weights)
+
+    def _objective(self, pars, fit_type):
+        self.evaluations += 1
         current = {p[0]: p[1] for p in self.par_list}
-        current.update({name: par.value for name, par in params.items()})
-        print(f'\n{"="*60}\nEvaluation {self.eval_count}\n{"="*60}', flush=True)
-        for name, value in current.items():
-            if name != 'RIXS': print(name, value, flush=True)
+        current.update({k: p.value for k, p in pars.items()})
+        print(f'\n========= Evaluation {self.evaluations} =========', flush=True)
+        for k, v in current.items(): print(k, v, flush=True)
         xas = self._run_all(current)
-        xgrid = self.expXAS[:, 0]
+        xgrid = self.expXAS[:,0]
+        expx = self.expXAS[:,1]
         edge = (self.edge_jump_interp(xgrid) if self.edge_jump_interp is not None
-                else np.zeros_like(xgrid))
-        xmatrix = np.column_stack([np.interp(xgrid, s[:, 0], s[:, 1]) for s in xas])
-        expx = self.expXAS[:, 1]
-        # Single-file XAS energy shift; fit a common shift to the mixture.
-        def xas_res(v):
-            shifted = np.column_stack([np.interp(xgrid, s[:, 0] + v[0], s[:, 1]) for s in xas])
-            w, amp = self._weights(shifted, expx - edge)
-            return amp * shifted @ w + edge - expx
-        peaks = [s[np.argmax(s[:, 1]), 0] for s in xas]
-        shift0 = float(xgrid[np.argmax(expx)] - np.mean(peaks))
-        alignment = least_squares(xas_res, [shift0], max_nfev=100)
-        shift = float(alignment.x[0])
-        xmatrix = np.column_stack([np.interp(xgrid, s[:, 0] + shift, s[:, 1]) for s in xas])
+                else np.zeros_like(expx))
+        xobs = expx - edge
+        def xmatrix(shift):
+            return np.column_stack([np.interp(xgrid, s[:,0] + shift, s[:,1]) for s in xas])
+        # Optimize common energy shift with the same inner weight constraints.
+        peak = np.mean([s[np.argmax(s[:,1]),0] for s in xas])
+        initial_shift = xgrid[np.argmax(expx)] - peak
+        def shift_res(v):
+            mat = xmatrix(v[0])
+            w, amp, _, _ = self._fit_weights(mat, xobs)
+            return amp * mat @ w - xobs
+        aligned = least_squares(shift_res, [initial_shift], max_nfev=100)
+        shift = float(aligned.x[0])
+        xm = xmatrix(shift)
+        rm = robs = rixs = None
         if fit_type == 'RIXS':
             rixs = self._run_all(current, rixs=True, shift=shift)
-            target_r = self.expRIXS[:, 1:].reshape(-1)
-            rmatrix = np.column_stack([
-                np.column_stack([np.interp(self.expRIXS[:, 0], spec[:, 0], spec[:, j])
-                                 for j in range(1, self.expRIXS.shape[1])]).reshape(-1)
+            robs = self.expRIXS[:,1:].reshape(-1)
+            rm = np.column_stack([np.column_stack([
+                np.interp(self.expRIXS[:,0], spec[:,0], spec[:,j])
+                for j in range(1,self.expRIXS.shape[1])]).reshape(-1)
                 for spec in rixs])
-            if self._initial_xas is None:
-                self._initial_xas = max(float(np.dot(expx, expx)), 1e-12)
-                self._initial_rixs = max(float(np.dot(target_r, target_r)), 1e-12)
-            # One common set of weights for XAS and RIXS; independent amplitudes.
-            def inner(w):
-                xx = xmatrix @ w
-                rr = rmatrix @ w
-                ax = max(0.0, float(np.dot(xx, expx - edge) / max(np.dot(xx, xx), 1e-30)))
-                ar = max(0.0, float(np.dot(rr, target_r) / max(np.dot(rr, rr), 1e-30)))
-                return (0.5 * np.sum((ax * xx + edge - expx)**2) / self._initial_xas +
-                        0.5 * np.sum((ar * rr - target_r)**2) / self._initial_rixs)
-            n = len(self.oxidation_states)
-            fitted = minimize(inner, np.ones(n) / n, method='SLSQP',
-                              bounds=[(0, 1)] * n,
-                              constraints=[{'type': 'eq', 'fun': lambda w: np.sum(w) - 1}],
-                              options={'ftol': 1e-11, 'maxiter': 500})
-            if not fitted.success:
-                raise RuntimeError(f'Weight optimizer failed: {fitted.message}')
-            weights = np.maximum(fitted.x, 0)
-            weights /= weights.sum()
-            score = float(inner(weights))
-            xx, rr = xmatrix @ weights, rmatrix @ weights
-            ax = max(0, np.dot(xx, expx - edge) / max(np.dot(xx, xx), 1e-30))
-            ar = max(0, np.dot(rr, target_r) / max(np.dot(rr, rr), 1e-30))
-            rfit = np.column_stack((self.expRIXS[:, 0], (ar * rr).reshape(self.expRIXS[:, 1:].shape)))
-        else:
-            weights, ax = self._weights(xmatrix, expx - edge)
-            score = float(np.sum((ax * xmatrix @ weights + edge - expx)**2) / max(len(expx), 1))
-            rfit = None
-        xfit = np.column_stack((xgrid, ax * xmatrix @ weights + edge))
-        # Save a checkpoint for EVERY evaluation, not just improved trials.
+        weights, amp_x, amp_r, error = self._fit_weights(xm, xobs, rm, robs)
+        xfit = np.column_stack((xgrid, amp_x * (xm @ weights) + edge))
         self.output_dir.mkdir(parents=True, exist_ok=True)
+        np.savetxt(self.output_dir / 'XAS_Fit.dat', xfit)
+        if rm is not None:
+            rfit = np.column_stack((self.expRIXS[:,0],
+                                    (amp_r * (rm @ weights)).reshape(self.expRIXS[:,1:].shape)))
+            np.savetxt(self.output_dir / 'RIXS_Fit.dat', rfit)
+            np.savetxt(self.output_dir / 'RIXS_Exp_Trimmed.dat', self.expRIXS)
+        for i, state in enumerate(self.oxidation_states):
+            oxy = state['oxy']
+            np.savetxt(self.output_dir / f'XAS_Calc_oxy{oxy}.dat', xas[i])
+            np.savetxt(self.output_dir / f'XAS_Fit_oxy{oxy}.dat',
+                       np.column_stack((xas[i][:,0]+shift, amp_x*weights[i]*xas[i][:,1])))
+            if rixs is not None:
+                np.savetxt(self.output_dir / f'RIXS_Calc_oxy{oxy}.dat', rixs[i])
+                np.savetxt(self.output_dir / f'RIXS_Fit_oxy{oxy}.dat',
+                           np.column_stack((rixs[i][:,0], amp_r*weights[i]*rixs[i][:,1:])))
         with (self.output_dir / 'ParVals.txt').open('w') as f:
-            f.write(f'# Evaluation {self.eval_count}\n')
+            f.write(f'# Evaluation {self.evaluations}\n')
             for name, val in current.items():
-                if name != 'RIXS' and not name.startswith('Delta_oxy'):
+                if not name.startswith('Delta_oxy') and name != 'RIXS':
                     f.write(f'{name} {val}\n')
-            for oxy, w in zip(self.oxidation_states, weights):
+            for state, w in zip(self.oxidation_states, weights):
+                oxy = state['oxy']
                 f.write(f'oxy = {oxy}\nDelta {current[f"Delta_oxy{oxy}"]}\nWeight {w:.16g}\n')
         history = self.output_dir / 'Fit_History.csv'
         with history.open('a', newline='') as f:
-            writer = csv.writer(f)
+            writer = _csv.writer(f)
             if f.tell() == 0:
-                writer.writerow(['evaluation', 'error', 'shift', 'xas_scale', 'rixs_scale'] +
-                                list(current) + [f'weight_oxy{o}' for o in self.oxidation_states])
-            writer.writerow([self.eval_count, score, shift, ax, ar if rfit is not None else ''] +
-                            list(current.values()) + list(weights))
-        np.savetxt(self.output_dir / 'XAS_Fit.dat', xfit)
-        if rfit is not None:
-            np.savetxt(self.output_dir / 'RIXS_Fit.dat', rfit)
-            np.savetxt(self.output_dir / 'RIXS_Exp_Trimmed.dat', self.expRIXS)
-        for oxy, spec in zip(self.oxidation_states, xas):
-            np.savetxt(self.output_dir / f'XAS_Calc_oxy{oxy}.dat', spec)
-            np.savetxt(self._workdir(oxy) / 'XAS_Fit.dat',
-                       np.column_stack((spec[:, 0] + shift, ax * weights[self.oxidation_states.index(oxy)] * spec[:, 1])))
-        if rfit is not None:
-            for oxy, spec in zip(self.oxidation_states, rixs):
-                np.savetxt(self.output_dir / f'RIXS_Calc_oxy{oxy}.dat', spec)
-                np.savetxt(self._workdir(oxy) / 'RIXS_Fit.dat',
-                           np.column_stack((spec[:, 0], ar * weights[self.oxidation_states.index(oxy)] * spec[:, 1:])))
-        print('Weights:', dict(zip(self.oxidation_states, weights)), flush=True)
-        print('Chi2:', score, flush=True)
-        if score < self.best_error:
-            self.best_error = score
-            self.best_result = (dict(current), weights.copy(), score)
+                writer.writerow(['evaluation','error','energy_shift','XAS_scale','RIXS_scale']+
+                                list(current)+[f'Weight_oxy{s["oxy"]}' for s in self.oxidation_states])
+            writer.writerow([self.evaluations,error,shift,amp_x,amp_r]+list(current.values())+list(weights))
+        print('Weights:', {s['oxy']:float(w) for s,w in zip(self.oxidation_states,weights)})
+        print('Chi2:', error, flush=True)
+        if error < self.best_score:
+            self.best_score = error
+            self._best_parameters = dict(current)
             np.savetxt(self.output_dir / 'XAS_Best.dat', xfit)
-            if rfit is not None:
+            if rm is not None:
                 np.savetxt(self.output_dir / 'RIXS_Best.dat', rfit)
-        return score
+        return error
 
-    def fit(self, type='XAS', max_nfev=None, max_workers=None):
-        if type not in ('XAS', 'RIXS'):
+    def fit(self, type='XAS', max_workers=None, max_nfev=None):
+        if type not in ('XAS','RIXS'):
             raise ValueError('type must be XAS or RIXS')
         if not self.oxidation_states:
-            raise ValueError('Add oxidation states first')
-        for oxy in self.oxidation_states:
-            if not any(p[0] == f'Delta_oxy{oxy}' for p in self.par_list):
-                raise ValueError(f'Missing Delta for oxy={oxy}')
+            raise ValueError('No oxidation states configured')
+        self._check_weights()
         self.max_workers = max_workers
-        self._case_source()
         self.output_dir.mkdir(parents=True, exist_ok=True)
         params = lmfit.Parameters()
-        for name, value, low, high, vary in self.par_list:
+        for name, val, low, high, vary in self.par_list:
             if vary:
-                params.add(name, value=value, min=low, max=high)
-        print('Starting shared-parameter Powell optimization')
-        minimizer = lmfit.Minimizer(self._objective, params, fcn_args=(type,))
-        options = {'xtol': 1e-12}
+                params.add(name, value=val, min=low, max=high)
+        options = {'xtol':1e-12}
         if max_nfev is not None:
             options['maxfev'] = max_nfev
+        minimizer = lmfit.Minimizer(self._objective, params, fcn_args=(type,))
         result = minimizer.minimize(method='powell', params=params, options=options)
-        print('Final values:', result.params)
-        for name, param in result.params.items():
-            for row in self.par_list:
-                if row[0] == name:
-                    row[1] = param.value
-        # Make sure the final outputs correspond to the optimizer's final point.
+        for row in self.par_list:
+            if row[0] in result.params:
+                row[1] = result.params[row[0]].value
+        # Write the optimizer's final solution, not an arbitrary last trial.
         self._objective(result.params, type)
+        print('Final values:', result.params)
         return result

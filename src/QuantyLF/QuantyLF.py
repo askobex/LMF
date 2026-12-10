@@ -13,7 +13,6 @@ import time
 import subprocess
 import platform
 from .cases.utils.slater_integrals import get_slater_integrals
-import shutil as _shutil
 
 from multiprocessing import Process
 import pickle
@@ -607,6 +606,7 @@ class QuantyLF:
 import os as _os
 import csv as _csv
 import copy as _copy
+import shutil as _shutil
 import queue as _queue
 import multiprocessing as _mp
 from pathlib import Path as _Path

@@ -687,8 +687,11 @@ class MultiQuantyLF(QuantyLF):
                                           interv[1] if interv else 0,
                                           int(interv is not None)])
             return
-        if any(p[0] == name for p in self.par_list) and name != 'RIXS':
-            raise ValueError(f'Duplicate parameter {name}')
+        # if any(p[0] == name for p in self.par_list) and name != 'RIXS':
+        #     raise ValueError(f'Duplicate parameter {name}')
+        if name not in ('RIXS', 'XAS_Broad', 'RIXS_Broad'):
+            if any(p[0] == name for p in self.par_list):
+                raise ValueError(f'Duplicate parameter {name}')
         super().add_par(name, init_val, interv, from_file)
 
     def _run_state(self, state, current, rixs=False, shift=0):

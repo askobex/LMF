@@ -13,6 +13,7 @@ import time
 import subprocess
 import platform
 from .cases.utils.slater_integrals import get_slater_integrals
+import shutil as _shutil
 
 from multiprocessing import Process
 import pickle

@@ -622,6 +622,7 @@ class MultiQuantyLF(QuantyLF):
         self.max_workers = None
         self._initial_errors = None
         self._best_parameters = None
+        self._last_trial = None
 
     def add_oxidation_state(self, oxy, delta, delta_bounds=None,
                             weight=None, weight_bounds=None, interv=None):
@@ -635,6 +636,8 @@ class MultiQuantyLF(QuantyLF):
             if delta_bounds is not None:
                 raise ValueError('Use delta_bounds or interv, not both')
             delta_bounds = interv
+        if not np.isfinite(oxy) or int(oxy) != oxy:
+            raise ValueError('Oxidation state must be an integer')
         oxy = int(oxy)
         if oxy in [o['oxy'] for o in self.oxidation_states]:
             raise ValueError(f'Duplicate oxidation state {oxy}')
@@ -687,11 +690,8 @@ class MultiQuantyLF(QuantyLF):
                                           interv[1] if interv else 0,
                                           int(interv is not None)])
             return
-        # if any(p[0] == name for p in self.par_list) and name != 'RIXS':
-        #     raise ValueError(f'Duplicate parameter {name}')
-        if name not in ('RIXS', 'XAS_Broad', 'RIXS_Broad'):
-            if any(p[0] == name for p in self.par_list):
-                raise ValueError(f'Duplicate parameter {name}')
+        if any(p[0] == name for p in self.par_list) and name not in ('RIXS', 'XAS_Broad', 'RIXS_Broad'):
+            raise ValueError(f'Duplicate parameter {name}')
         super().add_par(name, init_val, interv, from_file)
 
     def _run_state(self, state, current, rixs=False, shift=0):
@@ -705,13 +705,15 @@ class MultiQuantyLF(QuantyLF):
         _shutil.copy2(src, dest)
         if (src.parent / 'utils').is_dir():
             _shutil.copytree(src.parent / 'utils', folder / 'utils', dirs_exist_ok=True)
-        values = {k: v for k, v in current.items()
-                  if not k.startswith('Delta_oxy') and k not in ('Delta','oxy','XAS','RIXS')}
-        values['oxy'] = oxy
-        values['Delta'] = current[f'Delta_oxy{oxy}']
+        # Keep the single-state parameter-list semantics: repeated broadening
+        # and RIXS energy lines MUST NOT be collapsed into a dictionary.
+        values = [(p[0], p[1] if p[0] in ('XAS_Broad', 'RIXS_Broad') else current.get(p[0], p[1])) for p in self.par_list
+                  if not p[0].startswith('Delta_oxy')
+                  and p[0] not in ('Delta', 'oxy', 'XAS', 'RIXS')]
+        values.extend([('oxy', oxy), ('Delta', current[f'Delta_oxy{oxy}'])])
         energies = [p[1] for p in self.par_list if p[0] == 'RIXS']
         with (folder / 'ParVals.txt').open('w') as f:
-            for k, v in values.items():
+            for k, v in values:
                 f.write(f'{k} {v}\n')
             if rixs:
                 if not energies:
@@ -721,7 +723,7 @@ class MultiQuantyLF(QuantyLF):
             else:
                 f.write('XAS 0\n')
         print(f'===== oxy {oxy}: {"RIXS" if rixs else "XAS"} =====', flush=True)
-        for k, v in values.items(): print(k, v, flush=True)
+        for k, v in values: print(k, v, flush=True)
         command = self.__get_quanty_command__()
         # Relative custom commands must resolve from the caller's original cwd.
         if '/' in str(command) or '\\' in str(command):
@@ -803,6 +805,12 @@ class MultiQuantyLF(QuantyLF):
         current.update({k: p.value for k, p in pars.items()})
         print(f'\n========= Evaluation {self.evaluations} =========', flush=True)
         for k, v in current.items(): print(k, v, flush=True)
+        if self._last_trial is not None:
+            changed = [k for k in current if isinstance(current[k], (int, float))
+                       and isinstance(self._last_trial.get(k), (int, float))
+                       and not np.isclose(current[k], self._last_trial[k], atol=1e-12, rtol=1e-12)]
+            print('Changed since previous evaluation:', changed or '(none)', flush=True)
+        self._last_trial = current.copy()
         xas = self._run_all(current)
         xgrid = self.expXAS[:,0]
         expx = self.expXAS[:,1]
@@ -825,6 +833,8 @@ class MultiQuantyLF(QuantyLF):
         if fit_type == 'RIXS':
             rixs = self._run_all(current, rixs=True, shift=shift)
             robs = self.expRIXS[:,1:].reshape(-1)
+            if any(spec.shape[1] != self.expRIXS.shape[1] for spec in rixs):
+                raise ValueError('Calculated RIXS columns do not match experimental RIXS')
             rm = np.column_stack([np.column_stack([
                 np.interp(self.expRIXS[:,0], spec[:,0], spec[:,j])
                 for j in range(1,self.expRIXS.shape[1])]).reshape(-1)
@@ -849,9 +859,10 @@ class MultiQuantyLF(QuantyLF):
                            np.column_stack((rixs[i][:,0], amp_r*weights[i]*rixs[i][:,1:])))
         with (self.output_dir / 'ParVals.txt').open('w') as f:
             f.write(f'# Evaluation {self.evaluations}\n')
-            for name, val in current.items():
+            for row in self.par_list:
+                name = row[0]
                 if not name.startswith('Delta_oxy') and name != 'RIXS':
-                    f.write(f'{name} {val}\n')
+                    f.write(f'{name} {row[1] if name in ("XAS_Broad", "RIXS_Broad") else current.get(name, row[1])}\n')
             for state, w in zip(self.oxidation_states, weights):
                 oxy = state['oxy']
                 f.write(f'oxy = {oxy}\nDelta {current[f"Delta_oxy{oxy}"]}\nWeight {w:.16g}\n')
@@ -867,6 +878,13 @@ class MultiQuantyLF(QuantyLF):
         if error < self.best_score:
             self.best_score = error
             self._best_parameters = dict(current)
+            with (self.output_dir / 'Best_Parameters.txt').open('w') as best:
+                best.write(f'# Best evaluation {self.evaluations}; Chi2 {error:.16g}\n')
+                for name, val in current.items():
+                    if name != 'RIXS':
+                        best.write(f'{name} {val}\n')
+                for state, w in zip(self.oxidation_states, weights):
+                    best.write(f'Weight_oxy{state["oxy"]} {w:.16g}\n')
             np.savetxt(self.output_dir / 'XAS_Best.dat', xfit)
             if rm is not None:
                 np.savetxt(self.output_dir / 'RIXS_Best.dat', rfit)
@@ -877,13 +895,24 @@ class MultiQuantyLF(QuantyLF):
             raise ValueError('type must be XAS or RIXS')
         if not self.oxidation_states:
             raise ValueError('No oxidation states configured')
+        if max_workers is not None and (not isinstance(max_workers, int) or max_workers < 1):
+            raise ValueError('max_workers must be a positive integer')
         self._check_weights()
         self.max_workers = max_workers
         self.output_dir.mkdir(parents=True, exist_ok=True)
+        # Clear prior-run history, while preserving the per-state calculation files.
+        history = self.output_dir / 'Fit_History.csv'
+        if history.exists():
+            history.unlink()
+        self.evaluations = 0
+        self.best_score = float('inf')
+        self._last_trial = None
         params = lmfit.Parameters()
-        for name, val, low, high, vary in self.par_list:
-            if vary:
-                params.add(name, value=val, min=low, max=high)
+        fitted_rows = [row for row in self.par_list if row[4]]
+        print('Hamiltonian optimizer vector (all varying parameters):',
+              [row[0] for row in fitted_rows], flush=True)
+        for name, val, low, high, vary in fitted_rows:
+            params.add(name, value=val, min=low, max=high)
         options = {'xtol':1e-12}
         if max_nfev is not None:
             options['maxfev'] = max_nfev

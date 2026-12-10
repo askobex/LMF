@@ -806,8 +806,14 @@ class MultiQuantyLF(QuantyLF):
         print(f'\nROUND {round_number}: weights={dict(zip([s["oxy"] for s in self.states],weights))}, Chi2={chi2}',flush=True)
         return chi2, weights, xfit, (rfit if rm is not None else None)
 
-    def fit(self, type='XAS', max_workers=None, max_nfev=None,
-            chi2_target=None, patience=None, min_improvement=1e-8):
+    def fit(self, type):
+        # All coordination is internal. The user calls fit('XAS') or fit('RIXS')
+        # exactly as with the original single-state class.
+        max_workers = len(self.states)
+        max_nfev = None
+        chi2_target = None
+        patience = None
+        min_improvement = 1e-8
         if type not in ('XAS','RIXS') or not self.states:
             raise ValueError('Set oxidation states and fit mode XAS/RIXS')
         if max_workers is not None and max_workers < len(self.states):
@@ -853,7 +859,13 @@ class MultiQuantyLF(QuantyLF):
                                 expRIXS=getattr(self,'expRIXS',None),mode=type)
         # Independent processes ensure original single.py cwd and global lsiter
         # cannot interfere with another oxidation state.
-        ctx = _mp.get_context('spawn')
+        # Linux HPC: fork avoids re-importing the caller's top-level script.
+        # This preserves the original script style without a __main__ guard.
+        # macOS/Windows spawn still require a guarded entry point.
+        if _os.name == 'posix' and _os.uname().sysname == 'Linux':
+            ctx = _mp.get_context('fork')
+        else:
+            ctx = _mp.get_context('spawn')
         events=ctx.Queue()
         controls={s['oxy']:ctx.Queue() for s in self.states}
         processes={}

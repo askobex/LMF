@@ -419,12 +419,16 @@ class QuantyLF:
         root = os.getcwd()
         states = [o for o, _ in self.oxidation_states]
         if not states: raise ValueError('No oxidation states configured')
-        initial = np.array([float(self.file_par_dict.get('oxy_'+str(o), w if w is not None else 1.0)) for o,w in self.oxidation_states])
-        initial = np.maximum(initial, 0)
-        initial = initial / initial.sum() if initial.sum() else np.ones(len(states))/len(states)
-        fixed = np.array([w is not None for _,w in self.oxidation_states])
-        fixed_values = np.array([float(w) if w is not None else 0 for _,w in self.oxidation_states])
-        if fixed_values.sum() > 1 + 1e-9: raise ValueError('Fixed weights exceed one')
+        # Supplied weights are initial guesses, never fixed coefficients.
+        # Use canonical names oxy_2, oxy_3 (not oxy_2.0).
+        def state_key(oxy):
+            return str(int(oxy)) if float(oxy).is_integer() else str(oxy)
+        initial = np.array([
+            float(self.file_par_dict.get('oxy_' + state_key(o),
+                 self.file_par_dict.get('oxy_' + str(o), w if w is not None else 1.0)))
+            for o, w in self.oxidation_states], dtype=float)
+        initial = np.maximum(initial, 0.0)
+        initial = initial / initial.sum() if initial.sum() > 0 else np.ones(len(states))/len(states)
         workdirs=[]; spectra=[]
         def write_params(directory, oxy, rixs_shift=None):
             with open(os.path.join(directory, 'ParVals.txt'),'w') as f:
@@ -436,21 +440,28 @@ class QuantyLF:
                     f.write(f'{name} {val}\n')
                 f.write(f'oxy {oxy}\n')
                 if rixs_shift is None: f.write('XAS 0\n')
-        def execute(directory):
+        def execute(directory, oxy, calculation):
+            print('\n' + '=' * 65, flush=True)
+            print(f'Quanty {calculation} calculation | oxidation state {oxy}', flush=True)
+            print('=' * 65, flush=True)
             previous=os.getcwd()
             try:
                 os.chdir(directory)
-                result=subprocess.call([self.__get_quanty_command__(), os.path.basename(self.quanty_file)])
+                # Inherit stdout/stderr directly, exactly as in QuantyLF_single.
+                # The Quanty banner, Hamiltonian analysis, Lanczos progress and
+                # timing are produced by the executable, not fabricated here.
+                result=subprocess.call([self.__get_quanty_command__(), os.path.basename(self.quanty_file)],
+                                       stdout=None, stderr=None)
                 if result: raise RuntimeError(f'Quanty failed with exit code {result}')
             finally: os.chdir(previous)
         try:
             for oxy in states:
                 directory=tempfile.mkdtemp(prefix='quantylf_oxy_',dir=root)
                 workdirs.append(directory)
-                src=os.path.abspath(os.path.join(root,self.quanty_file))
+                src=os.path.abspath(self.quanty_file)
                 shutil.copy2(src,os.path.join(directory,os.path.basename(src)))
                 write_params(directory,oxy)
-                execute(directory)
+                execute(directory, oxy, 'XAS')
                 spec=np.atleast_2d(np.loadtxt(os.path.join(directory,'XAS_Calc.dat')))
                 spectra.append(spec)
                 np.savetxt(os.path.join(root,f'XAS_Calc_{oxy}.dat'),spec)
@@ -465,18 +476,33 @@ class QuantyLF:
                 peak=exp[np.argmax(exp[:,1]),0]-grid[np.argmax(blended[:,1])]
                 alignment=least_squares(res_fn,[peak,1.0],bounds=([-1e5,0],[1e5,np.inf]),max_nfev=200,args=(blended,exp))
                 return float(np.dot(alignment.fun,alignment.fun)), alignment, blended
-            if fixed.all():
-                if not np.isclose(fixed_values.sum(),1): raise ValueError('Fixed weights must sum to 1')
-                weights=fixed_values
+            if len(states) == 1:
+                weights = np.ones(1)
+            elif len(states) == 2:
+                # Exactly enforce sum(weights)=1, including boundary solutions.
+                from scipy.optimize import minimize_scalar
+                trial = minimize_scalar(lambda x: evaluate(np.array([x, 1-x]))[0],
+                                        bounds=(0, 1), method='bounded',
+                                        options={'xatol':1e-6})
+                candidates = [0.0, 1.0, float(initial[0]), float(trial.x)]
+                x = min(candidates, key=lambda t: evaluate(np.array([t,1-t]))[0])
+                weights = np.array([x, 1-x])
             else:
-                free=np.flatnonzero(~fixed); remaining=1-fixed_values.sum()
+                # N-state simplex optimization; last weight is dependent.
                 def unpack(x):
-                    w=fixed_values.copy();w[free]=x;return w
-                x0=initial[free];x0=x0/x0.sum()*remaining if x0.sum() else np.full(len(free),remaining/len(free))
-                result=minimize(lambda x:evaluate(unpack(x))[0],x0,method='SLSQP',bounds=[(0,remaining)]*len(free),constraints=[{'type':'eq','fun':lambda x:np.sum(x)-remaining}],options={'ftol':1e-9,'maxiter':100}) if len(free)>1 else None
-                if result is not None and not result.success and abs(result.fun-evaluate(unpack(x0))[0])>1e-8:
-                    raise RuntimeError('Weight optimizer failed: '+result.message)
-                weights=unpack(result.x if result is not None and result.success else x0)
+                    return np.append(x, 1.0 - np.sum(x))
+                constraints = [{'type':'ineq', 'fun':lambda x: 1.0-np.sum(x)}]
+                trial = minimize(lambda x: evaluate(unpack(x))[0], initial[:-1],
+                                 method='SLSQP', bounds=[(0,1)]*(len(states)-1),
+                                 constraints=constraints,
+                                 options={'ftol':1e-9, 'maxiter':200})
+                candidates = [initial] + [np.eye(len(states))[i] for i in range(len(states))]
+                if trial.success and np.all(unpack(trial.x)>=-1e-9):
+                    candidates.append(np.maximum(unpack(trial.x),0))
+                weights = min(candidates, key=lambda w: evaluate(w)[0])
+                weights = weights / weights.sum()
+            if not np.isclose(weights.sum(), 1.0, atol=1e-10) or np.any(weights < 0):
+                raise RuntimeError('Invalid XAS weights: '+str(weights))
             chi_xas,align,blend=evaluate(weights)
             shift,scale=align.x
             fitted=blend.copy();fitted[:,0]+=shift;fitted[:,1]*=scale
@@ -488,7 +514,7 @@ class QuantyLF:
                 rixs=[]
                 for oxy,directory in zip(states,workdirs):
                     write_params(directory,oxy,rixs_shift=shift)
-                    execute(directory)
+                    execute(directory, oxy, 'RIXS')
                     spec=np.atleast_2d(np.loadtxt(os.path.join(directory,'RIXS_Calc.dat')))
                     rixs.append(spec)
                     np.savetxt(os.path.join(root,f'RIXS_Calc_{oxy}.dat'),spec)
@@ -507,50 +533,41 @@ class QuantyLF:
                 objective=.5*float(np.dot(diff_xas,diff_xas))/self._initial_errors[0]+.5*rixs_error/self._initial_errors[1]
             else: objective=chi_xas
             self._evaluation_count += 1
-            is_best = objective < self._best_objective
-            if is_best:
-                self._best_objective = float(objective)
-                self._best_parameters = list(common)
-                self._best_weights = dict(zip(states, map(float, weights)))
-                # Publish only the best trial, atomically, to the main directory.
-                # The file remains directly readable by the original Quanty case.
-                destination = os.path.abspath(os.path.join(root, self.par_file))
-                temporary = destination + '.tmp'
-                with open(temporary, 'w') as f:
-                    for name, val in self._best_parameters:
-                        if name not in ('oxy', 'XAS') and not name.startswith('oxy_'):
-                            f.write(f'{name} {val}\n')
-                    f.write(f'oxy {states[0]}\nXAS 0\n')
-                    for oxy, weight in self._best_weights.items():
-                        f.write(f'oxy_{oxy} {weight:.16g}\n')
-                    f.flush()
-                    os.fsync(f.fileno())
-                os.replace(temporary, destination)
-                np.savetxt(os.path.join(root, 'XAS_Blended.dat'), fitted)
-                if type == 'RIXS':
-                    np.savetxt(os.path.join(root, 'RIXS_Blended.dat'), rb)
-            print('\n' + '=' * 65, flush=True)
-            print(f'Completed Powell evaluation {self._evaluation_count} [{type}]', flush=True)
-            print(f'XAS chi2: {chi_xas:.12g}', flush=True)
+            # The CURRENT completed Powell evaluation is always saved.
+            # No historical-best gate; ParVals.txt reproduces this evaluation.
+            self._current_parameters = list(common)
+            self._current_weights = dict(zip(states, map(float, weights)))
+            self._current_objective = float(objective)
+            destination = os.path.abspath(os.path.join(root, self.par_file))
+            temporary = destination + '.tmp'
+            with open(temporary, 'w') as f:
+                for name, val in common:
+                    if name not in ('oxy','XAS') and not name.startswith('oxy_'):
+                        f.write(f'{name} {val}\n')
+                f.write(f'oxy {states[0]}\nXAS 0\n')
+                for oxy, weight in self._current_weights.items():
+                    f.write(f'oxy_{state_key(oxy)} {weight:.16g}\n')
+                f.flush()
+                os.fsync(f.fileno())
+            os.replace(temporary, destination)
+            np.savetxt(os.path.join(root, 'XAS_Blended.dat'), fitted)
             if type == 'RIXS':
-                print(f'RIXS chi2 (normalized): {rixs_error:.12g}', flush=True)
-            print(f'Powell objective: {objective:.12g}', flush=True)
-            print(f'Best objective: {self._best_objective:.12g}', flush=True)
-            print(f'Best trial updated: {is_best}', flush=True)
-            print('Current trial Hamiltonian parameters:', flush=True)
+                np.savetxt(os.path.join(root, 'RIXS_Blended.dat'), rb)
+            # Match the original single-state parameter and chi2 print style.
+            print('Diff XAS', float(np.dot(diff_xas, diff_xas)), flush=True)
+            if type == 'RIXS':
+                print('Diff RIXS', rixs_error, flush=True)
+                print('Diff weighted', objective, flush=True)
+            print('=====================', flush=True)
             for name, value in common:
-                print(f'  {name} = {value}', flush=True)
-            print('Current XAS mixture weights:', flush=True)
-            for oxy, weight in zip(states, weights):
-                print(f'  oxy_{oxy} = {weight:.12g}', flush=True)
-            print('Best saved Hamiltonian parameters:', flush=True)
-            for name, value in self._best_parameters:
-                print(f'  {name} = {value}', flush=True)
-            print('Best saved XAS weights:', flush=True)
-            for oxy, weight in self._best_weights.items():
-                print(f'  oxy_{oxy} = {weight:.12g}', flush=True)
-            print(f'Best trial saved in: {os.path.abspath(os.path.join(root, self.par_file))}', flush=True)
-            print('=' * 65 + '\n', flush=True)
+                print(name, value, flush=True)
+            print('oxy', states[0], flush=True)
+            for oxy, weight in self._current_weights.items():
+                print('oxy_' + state_key(oxy), weight, flush=True)
+            print('=====================', flush=True)
+            print('Chi2:', objective, flush=True)
+            print('Completed Powell evaluation:', self._evaluation_count, flush=True)
+            print('ParVals.txt updated:', destination, flush=True)
             return objective if type=='RIXS' else align.fun
         finally:
             for directory in workdirs: shutil.rmtree(directory,ignore_errors=True)
@@ -565,14 +582,15 @@ class QuantyLF:
         self._best_objective=float('inf')
         self._evaluation_count=0
         self._initial_errors=None
-        self._best_parameters=None
-        self._best_weights=None
+        self._current_parameters=None
+        self._current_weights=None
+        self._current_objective=None
         minimizer=lmfit.Minimizer(self.__quanty_res__,params,fcn_args=(self.par_list,type))
         res=minimizer.minimize(method='powell',params=params,options={'xtol':1e-12})
         print('Final Powell parameters:', res.params, flush=True)
         if self.use_multi_oxy:
-            print('Best completed evaluation objective:', self._best_objective, flush=True)
-            print('Best saved XAS weights:', self._best_weights, flush=True)
+            print('Last completed evaluation objective:', self._current_objective, flush=True)
+            print('Last saved XAS weights:', self._current_weights, flush=True)
             print('Restart parameter file:', os.path.abspath(self.par_file), flush=True)
         return res
 

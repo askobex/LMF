@@ -40,6 +40,9 @@ class QuantyLF:
         self.num_oxy_states = 1     # Number of oxidation states
         self.use_multi_oxy = False  # Flag for multi-oxy mode
         
+        # Broadening parameters storage (not in par_list, written directly to ParVals.txt)
+        self.broadening_pars = {}  # {type: {'gamma': float, 'lorentzians': [(center, width), ...]}}
+        
         self.__read_par_file__()
 
     def __read_par_file__(self):
@@ -51,7 +54,6 @@ class QuantyLF:
             lines = f.readlines()
             for line in lines:
                 line = line.split(maxsplit=1)
-                if len(line) < 2 or line[0].startswith('#'): continue
                 self.file_par_dict[line[0]] = line[1].strip()
 
     '''
@@ -168,7 +170,12 @@ class QuantyLF:
                 f.write(parNames[i])
                 f.write(" ")
                 f.write(str(parVals[i]))
-                f.write("\n")   
+                f.write("\n")
+        
+        # Write broadening parameters
+        self.__write_broadening_to_file__(f, "XAS")
+        self.__write_broadening_to_file__(f, "RIXS")
+        
         f.write("XAS 0\n")
         f.close()
         
@@ -240,6 +247,11 @@ class QuantyLF:
                 else:
                     f.write(str(parVals[i])) #other parameter (non RIXS)      
                 f.write("\n")
+            
+            # Write broadening parameters
+            self.__write_broadening_to_file__(f, "XAS")
+            self.__write_broadening_to_file__(f, "RIXS")
+            
             f.close()    
             
             #call Quanty to do the RIXS calculation with the current set of parameters
@@ -313,7 +325,7 @@ class QuantyLF:
         
         return  diff #should be able to return something like res.error?
 
-    def _run_single_oxidation_state(self, idx, oxy_val, parNames, parVals, type, use_rixs):
+    def _run_single_oxidation_state(self, idx, oxy_val, parNames, parVals, type, use_rixs, xas_shift=None):
         """
         Run Quanty calculation for a single oxidation state.
         This method is designed to run in parallel using ProcessPoolExecutor.
@@ -332,6 +344,8 @@ class QuantyLF:
             "XAS" or "RIXS"
         use_rixs : bool
             Whether to process RIXS
+        xas_shift : float, optional
+            XAS energy shift to apply to RIXS resonance energy (from Phase 2 alignment)
         
         Returns
         -------
@@ -351,23 +365,92 @@ class QuantyLF:
             
             # Copy quanty file to temp directory
             import shutil
-            quanty_src = os.path.join(orig_dir, self.quanty_file)
-            quanty_dst = os.path.join(temp_dir, self.quanty_file)
-            if os.path.exists(quanty_src):
+            # Convert Path object to string and get the absolute path
+            quanty_src = str(self.quanty_file)
+            if not os.path.isabs(quanty_src):
+                quanty_src = os.path.join(orig_dir, quanty_src)
+            
+            # Get just the filename for the destination
+            quanty_filename = os.path.basename(quanty_src)
+            quanty_dst = os.path.join(temp_dir, quanty_filename)
+            
+            if os.path.exists(quanty_src) and quanty_src != quanty_dst:
                 shutil.copy(quanty_src, quanty_dst)
             
-            # Write parameter file with oxy value
-            par_file = f"ParVals_oxy{int(oxy_val)}.txt"
+            # Copy the utils directory (required by Lua scripts)
+            quanty_dir = os.path.dirname(quanty_src)
+            utils_src = os.path.join(quanty_dir, "utils")
+            utils_dst = os.path.join(temp_dir, "utils")
+            if os.path.exists(utils_src) and not os.path.exists(utils_dst):
+                shutil.copytree(utils_src, utils_dst)
+            
+            # Write parameter file (Lua script expects ParVals.txt)
+            par_file = "ParVals.txt"
             with open(par_file, "w") as f:
                 for i, name in enumerate(parNames):
-                    if name != "RIXS" and not name.startswith('OxyWeight_'):
-                        f.write(f"{name} {parVals[i]}\n")
-                f.write("XAS 0\n")
+                    if not name.startswith('OxyWeight_'):
+                        # If calculating RIXS with an XAS shift, apply shift to RIXS resonance energy
+                        if use_rixs and xas_shift is not None and name == "RIXS":
+                            shifted_rixs = parVals[i] - xas_shift
+                            f.write(f"{name} {shifted_rixs}\n")
+                        else:
+                            f.write(f"{name} {parVals[i]}\n")
+                # Write broadening parameters
+                self.__write_broadening_to_file__(f, "XAS")
+                self.__write_broadening_to_file__(f, "RIXS")
+                # Only skip RIXS if not using it
+                if not use_rixs:
+                    f.write("XAS 0\n")
             
-            # Run Quanty
-            result = subprocess.call([self.__get_quanty_command__(), self.quanty_file])
+            # Save parameter file to working directory for checkpoint recovery
+            checkpoint_par_file = os.path.join(orig_dir, f"ParVals_oxy{int(oxy_val)}_checkpoint.txt")
+            with open(checkpoint_par_file, "w") as f:
+                f.write(f"# Oxidation State: {oxy_val}\n")
+                f.write(f"# Parameters for oxy={oxy_val}\n")
+                if use_rixs and xas_shift is not None:
+                    f.write(f"# XAS shift applied: {xas_shift:.4f}\n")
+                for i, name in enumerate(parNames):
+                    if not name.startswith('OxyWeight_'):
+                        # If calculating RIXS with an XAS shift, apply shift to RIXS resonance energy
+                        if use_rixs and xas_shift is not None and name == "RIXS":
+                            shifted_rixs = parVals[i] - xas_shift
+                            f.write(f"{name} {shifted_rixs}  # (original: {parVals[i]}, shift: {xas_shift:.4f})\n")
+                        else:
+                            f.write(f"{name} {parVals[i]}\n")
+                # Write broadening parameters
+                self.__write_broadening_to_file__(f, "XAS")
+                self.__write_broadening_to_file__(f, "RIXS")
+            
+            # Verify quanty script exists before running
+            quanty_path = os.path.join(temp_dir, quanty_filename)
+            if not os.path.exists(quanty_path):
+                raise FileNotFoundError(
+                    f"Quanty script not found at {quanty_path}\n"
+                    f"Source was: {quanty_src}\n"
+                    f"Temp dir contents: {os.listdir(temp_dir)}"
+                )
+            
+            # Run Quanty with output capture for debugging
+            quanty_log_file = os.path.join(temp_dir, f"quanty_oxy{int(oxy_val)}.log")
+            with open(quanty_log_file, "w") as log_file:
+                result = subprocess.call(
+                    [self.__get_quanty_command__(), quanty_filename],
+                    stdout=log_file,
+                    stderr=subprocess.STDOUT
+                )
+            
             if result != 0:
-                print(f"WARNING: Quanty failed for oxy={oxy_val}")
+                # Read the log to see what went wrong
+                with open(quanty_log_file, "r") as log_file:
+                    log_content = log_file.read()
+                print(f"\nWARNING: Quanty failed for oxy={oxy_val} with exit code {result}")
+                print(f"Log file: {quanty_log_file}")
+                # Print last 20 lines of log for debugging
+                log_lines = log_content.split('\n')
+                print("Last lines of Quanty output:")
+                for line in log_lines[-20:]:
+                    if line.strip():
+                        print(f"  {line}")
             
             # Load results
             results_dict = {
@@ -376,13 +459,20 @@ class QuantyLF:
                 'xas_calc': None,
                 'rixs_calc': None,
                 'error': None,
-                'temp_dir': temp_dir
+                'temp_dir': temp_dir,
+                'quanty_log': quanty_log_file
             }
             
             try:
                 results_dict['xas_calc'] = np.loadtxt(os.path.join(temp_dir, "XAS_Calc.dat"))
             except Exception as e:
-                results_dict['error'] = f"Failed to load XAS for oxy={oxy_val}: {e}"
+                # Read quanty log to include in error message
+                try:
+                    with open(quanty_log_file, "r") as log_file:
+                        log_tail = '\n'.join(log_file.read().split('\n')[-5:])
+                        results_dict['error'] = f"Failed to load XAS for oxy={oxy_val}: {e}\nQuanty output: {log_tail}"
+                except:
+                    results_dict['error'] = f"Failed to load XAS for oxy={oxy_val}: {e}"
                 return results_dict
             
             # Load RIXS if needed
@@ -390,7 +480,13 @@ class QuantyLF:
                 try:
                     results_dict['rixs_calc'] = np.loadtxt(os.path.join(temp_dir, "RIXS_Calc.dat"))
                 except Exception as e:
-                    results_dict['error'] = f"Failed to load RIXS for oxy={oxy_val}: {e}"
+                    # Read quanty log to include in error message
+                    try:
+                        with open(quanty_log_file, "r") as log_file:
+                            log_tail = '\n'.join(log_file.read().split('\n')[-5:])
+                            results_dict['error'] = f"Failed to load RIXS for oxy={oxy_val}: {e}\nQuanty output: {log_tail}"
+                    except:
+                        results_dict['error'] = f"Failed to load RIXS for oxy={oxy_val}: {e}"
             
             return results_dict
         
@@ -405,139 +501,400 @@ class QuantyLF:
             }
         
         finally:
+            # Copy diagnostic files back to original directory before cleanup
+            try:
+                if os.path.exists(quanty_log_file):
+                    dest_log = os.path.join(orig_dir, f"Quanty_oxy{int(oxy_val)}.log")
+                    import shutil
+                    shutil.copy(quanty_log_file, dest_log)
+                    
+                # List what files were created in temp_dir
+                if os.path.exists(temp_dir):
+                    files_created = os.listdir(temp_dir)
+                    if files_created:
+                        print(f"    DEBUG: Files in temp_dir for oxy={oxy_val}: {files_created}")
+            except Exception as debug_e:
+                print(f"    Note: Could not copy diagnostic files: {debug_e}")
+            
             os.chdir(orig_dir)
 
     def __quanty_res_multi_oxy__(self, pars, allPars, type):
-        import shutil
-        from scipy.optimize import minimize
-        names = [p[0] for p in allPars if p[4] <= 0]
-        vals = [p[1] for p in allPars if p[4] <= 0]
-        for v in pars.values():
-            if not v.name.startswith('OxyWeight_'):
-                names.append(v.name); vals.append(v.value)
-        common = list(zip(names, vals))
-        root = os.getcwd()
-        states = [o for o, _ in self.oxidation_states]
-        if not states: raise ValueError('No oxidation states configured')
-        initial = np.array([float(self.file_par_dict.get('oxy_'+str(o), w if w is not None else 1.0)) for o,w in self.oxidation_states])
-        initial = np.maximum(initial, 0)
-        initial = initial / initial.sum() if initial.sum() else np.ones(len(states))/len(states)
-        fixed = np.array([w is not None for _,w in self.oxidation_states])
-        fixed_values = np.array([float(w) if w is not None else 0 for _,w in self.oxidation_states])
-        if fixed_values.sum() > 1 + 1e-9: raise ValueError('Fixed weights exceed one')
-        workdirs=[]; spectra=[]
-        def write_params(directory, oxy, rixs_shift=None):
-            with open(os.path.join(directory, 'ParVals.txt'),'w') as f:
-                for name,val in common:
-                    if name in ('oxy','XAS') or name.startswith('oxy_'): continue
-                    if name == 'RIXS':
-                        if rixs_shift is None: continue
-                        val = float(val)-rixs_shift
-                    f.write(f'{name} {val}\n')
-                f.write(f'oxy {oxy}\n')
-                if rixs_shift is None: f.write('XAS 0\n')
-        def execute(directory):
-            previous=os.getcwd()
-            try:
-                os.chdir(directory)
-                result=subprocess.call([self.__get_quanty_command__(), os.path.basename(self.quanty_file)])
-                if result: raise RuntimeError(f'Quanty failed with exit code {result}')
-            finally: os.chdir(previous)
-        try:
-            for oxy in states:
-                directory=tempfile.mkdtemp(prefix='quantylf_oxy_',dir=root)
-                workdirs.append(directory)
-                src=os.path.abspath(os.path.join(root,self.quanty_file))
-                shutil.copy2(src,os.path.join(directory,os.path.basename(src)))
-                write_params(directory,oxy)
-                execute(directory)
-                spec=np.atleast_2d(np.loadtxt(os.path.join(directory,'XAS_Calc.dat')))
-                spectra.append(spec)
-                np.savetxt(os.path.join(root,f'XAS_Calc_{oxy}.dat'),spec)
-            grid=spectra[0][:,0]
-            if any(a.shape != spectra[0].shape or not np.allclose(a[:,0],grid,rtol=0,atol=1e-8) for a in spectra[1:]):
-                raise ValueError('XAS grids differ across oxidation states')
-            exp=self.expXAS
-            res_fn=self.__e_shift_res_edge_jump__ if self.edge_jump_interp is not None else self.__e_shift_res__
-            intensity=np.stack([a[:,1] for a in spectra],axis=1)
-            def evaluate(w):
-                blended=np.column_stack((grid,intensity @ w))
-                peak=exp[np.argmax(exp[:,1]),0]-grid[np.argmax(blended[:,1])]
-                alignment=least_squares(res_fn,[peak,1.0],bounds=([-1e5,0],[1e5,np.inf]),max_nfev=200,args=(blended,exp))
-                return float(np.dot(alignment.fun,alignment.fun)), alignment, blended
-            if fixed.all():
-                if not np.isclose(fixed_values.sum(),1): raise ValueError('Fixed weights must sum to 1')
-                weights=fixed_values
-            else:
-                free=np.flatnonzero(~fixed); remaining=1-fixed_values.sum()
-                def unpack(x):
-                    w=fixed_values.copy();w[free]=x;return w
-                x0=initial[free];x0=x0/x0.sum()*remaining if x0.sum() else np.full(len(free),remaining/len(free))
-                result=minimize(lambda x:evaluate(unpack(x))[0],x0,method='SLSQP',bounds=[(0,remaining)]*len(free),constraints=[{'type':'eq','fun':lambda x:np.sum(x)-remaining}],options={'ftol':1e-9,'maxiter':100}) if len(free)>1 else None
-                if result is not None and not result.success and abs(result.fun-evaluate(unpack(x0))[0])>1e-8:
-                    raise RuntimeError('Weight optimizer failed: '+result.message)
-                weights=unpack(result.x if result is not None and result.success else x0)
-            chi_xas,align,blend=evaluate(weights)
-            shift,scale=align.x
-            fitted=blend.copy();fitted[:,0]+=shift;fitted[:,1]*=scale
-            if self.edge_jump_interp is not None:
-                fitted[:,1]=self.__add_edge_jump__(fitted[:,0],fitted[:,1])
-            diff_xas=np.asarray(align.fun)/len(exp)
-            rixs_error=None
-            if type == 'RIXS':
-                rixs=[]
-                for oxy,directory in zip(states,workdirs):
-                    write_params(directory,oxy,rixs_shift=shift)
-                    execute(directory)
-                    spec=np.atleast_2d(np.loadtxt(os.path.join(directory,'RIXS_Calc.dat')))
-                    rixs.append(spec)
-                    np.savetxt(os.path.join(root,f'RIXS_Calc_{oxy}.dat'),spec)
-                rg=rixs[0][:,0]
-                if any(a.shape!=rixs[0].shape or not np.allclose(a[:,0],rg,rtol=0,atol=1e-8) for a in rixs[1:]):
-                    raise ValueError('RIXS grids differ across oxidation states')
-                rb=rixs[0].copy();rb[:,1:]=sum(w*a[:,1:] for w,a in zip(weights,rixs))
-                calc=np.column_stack([np.interp(self.expRIXS[:,0],rg,rb[:,j]) for j in range(1,rb.shape[1])])
-                amp,_=nnls(calc.reshape(-1,1),self.expRIXS[:,1:].reshape(-1))
-                rb[:,1:]*=amp[0]
-                rdiff=(calc*amp[0]-self.expRIXS[:,1:])/len(self.expRIXS)
-                rixs_error=float(np.dot(rdiff.ravel(),rdiff.ravel())/rdiff.shape[1])
-            if type == 'RIXS':
-                if self._initial_errors is None:
-                    self._initial_errors=(max(float(np.dot(diff_xas,diff_xas)),1e-30),max(rixs_error,1e-30))
-                objective=.5*float(np.dot(diff_xas,diff_xas))/self._initial_errors[0]+.5*rixs_error/self._initial_errors[1]
-            else: objective=chi_xas
-            self._evaluation_count+=1
-            if objective < self._best_objective:
-                self._best_objective=objective
-                # Keep original Quanty-readable parameter lines; append global weights.
-                with open(os.path.join(root,self.par_file),'w') as f:
-                    for name,val in common:
-                        if name not in ('oxy','XAS') and not name.startswith('oxy_'):
-                            f.write(f'{name} {val}\n')
-                    f.write(f'oxy {states[0]}\nXAS 0\n')
-                    for oxy,w in zip(states,weights): f.write(f'oxy_{oxy} {w:.16g}\n')
-                np.savetxt(os.path.join(root,'XAS_Blended.dat'),fitted)
-                if type=='RIXS': np.savetxt(os.path.join(root,'RIXS_Blended.dat'),rb)
-            print(f'Evaluation {self._evaluation_count}: chi2={objective:.9g}, weights={dict(zip(states,weights))}')
-            return objective if type=='RIXS' else align.fun
-        finally:
-            for directory in workdirs: shutil.rmtree(directory,ignore_errors=True)
-
-    def __fit_pars__(self,type):
-        params=lmfit.Parameters()
-        for p in self.par_list:
-            if p[4]==1 and not p[0].startswith('OxyWeight_'):
-                params.add(p[0],value=p[1],min=p[2],max=p[3])
+        """
+        Multi-oxidation-state calculation with PARALLEL execution.
+        Runs Quanty for multiple oxidation states simultaneously, blends results, and fits.
+        """
         global lsiter
-        lsiter=1
-        self._best_objective=float('inf')
-        self._evaluation_count=0
-        self._initial_errors=None
-        minimizer=lmfit.Minimizer(self.__quanty_res__,params,fcn_args=(self.par_list,type))
-        res=minimizer.minimize(method='powell',params=params,options={'xtol':1e-12})
-        print('Final values:',res.params)
-        return res
+        
+        # Get weights for each oxidation state
+        weights = self._get_oxidation_state_weights(pars)
+        
+        print(f"\n{'='*70}")
+        print(f"Multi-oxidation-state calculation (iteration {lsiter})")
+        print(f"Parallel mode: {self.num_oxy_states} oxidation states")
+        print(f"{'='*70}")
+        for (oxy_val, _), weight in zip(self.oxidation_states, weights):
+            print(f"  Oxidation state {oxy_val}: weight = {weight:.6f}")
+        print(f"{'='*70}\n")
+        
+        # Build parameter list (common for all oxidation states)
+        parNames = [x[0] for x in allPars if x[4] <= 0]
+        parVals = [x[1] for x in allPars if x[4] <= 0]
+        
+        # Add fitted parameters (excluding weight parameters)
+        for k, v in pars.items():
+            if not v.name.startswith('OxyWeight_'):
+                parNames.append(v.name)
+                parVals.append(v.value)
+        
+        # Save parameter checkpoint for recovery (overwrites previous)
+        import os
+        checkpoint_file = os.path.join(os.getcwd(), "ParVals_iteration_checkpoint.txt")
+        with open(checkpoint_file, "w") as f:
+            f.write(f"# Iteration {lsiter} - Multi-Oxidation-State Fit\n")
+            f.write(f"# Common parameters for all oxidation states\n")
+            for i, name in enumerate(parNames):
+                f.write(f"{name} {parVals[i]}\n")
+            f.write(f"\n# Oxidation State Weights\n")
+            for idx, (oxy_val, _) in enumerate(self.oxidation_states):
+                f.write(f"# OxyWeight_{int(oxy_val)}: {weights[idx]:.6f}\n")
+        print(f">>> Saved iteration checkpoint to: {checkpoint_file}")
+        print(f"    Parameters updated for iteration {lsiter}")
+        
+        # ========== TWO-PHASE EXECUTION FOR MULTI-OXIDATION ==========
+        # Phase 1: Calculate XAS for all oxidation states in parallel
+        # Phase 2: Align and blend XAS
+        # Phase 3: Calculate RIXS for all oxidation states in parallel (if needed)
+        # Phase 4: Blend RIXS
+        
+        print(f">>> PHASE 1: Running XAS calculations in parallel...\n")
+        
+        # Prepare XAS-only tasks
+        xas_tasks = []
+        for idx, (oxy_val, static_weight) in enumerate(self.oxidation_states):
+            parNames_oxy = parNames.copy()
+            parVals_oxy = parVals.copy()
+            
+            if 'oxy' in parNames_oxy:
+                oxy_idx = parNames_oxy.index('oxy')
+                parVals_oxy[oxy_idx] = oxy_val
+            else:
+                parNames_oxy.append('oxy')
+                parVals_oxy.append(oxy_val)
+            
+            xas_tasks.append((idx, oxy_val, parNames_oxy, parVals_oxy, "XAS", False))
+        
+        # Execute XAS calculations in parallel
+        results_dict = {}
+        max_workers = min(self.num_oxy_states, os.cpu_count() or 2)
+        print(f"Using {max_workers} parallel workers...")
+        
+        with ProcessPoolExecutor(max_workers=max_workers) as executor:
+            futures = {
+                executor.submit(
+                    self._run_single_oxidation_state,
+                    idx, oxy_val, parNames_oxy, parVals_oxy, calc_type, use_rixs
+                ): oxy_val
+                for idx, oxy_val, parNames_oxy, parVals_oxy, calc_type, use_rixs in xas_tasks
+            }
+            
+            for future in as_completed(futures):
+                oxy_val = futures[future]
+                try:
+                    result = future.result()
+                    results_dict[oxy_val] = result
+                    if result['error'] is None:
+                        print(f"  ✓ Oxidation state {oxy_val}: XAS calculation completed")
+                    else:
+                        print(f"  ✗ Oxidation state {oxy_val}: {result['error']}")
+                except Exception as e:
+                    print(f"  ✗ Oxidation state {oxy_val}: Exception - {e}")
+                    results_dict[oxy_val] = {'error': str(e), 'xas_calc': None, 'rixs_calc': None}
+        
+        print()  # Blank line for readability
+        
+        # ========== PHASE 2: PROCESS XAS RESULTS ==========
+        print(f">>> PHASE 2: Processing XAS results...")
+        print()
+        
+        # Storage for results from each oxidation state
+        calc_specs_xas = []
+        shifts_and_amps = []
+        
+        # Sort by original index to maintain order
+        sorted_results = sorted(
+            [(idx, oxy_val) for idx, (oxy_val, static_weight) in enumerate(self.oxidation_states)],
+            key=lambda x: x[0]
+        )
+        
+        for idx, oxy_val in sorted_results:
+            print(f">>> Processing XAS for oxidation state {idx+1}/{self.num_oxy_states}: oxy={oxy_val}")
+            
+            if oxy_val not in results_dict or results_dict[oxy_val]['error'] is not None:
+                err_msg = results_dict.get(oxy_val, {}).get('error', 'Unknown error')
+                print(f"ERROR: {err_msg}")
+                raise RuntimeError(f"Failed to calculate oxy={oxy_val}: {err_msg}")
+            
+            result = results_dict[oxy_val]
+            calcSpec = result['xas_calc']
+            
+            print(f"    Loaded XAS spectrum (shape: {calcSpec.shape})")
+            
+            # Align calculated spectrum to experimental
+            calcPeak = calcSpec[calcSpec[:, 1].argmax(), 0]
+            expPeak = self.expXAS[self.expXAS[:, 1].argmax(), 0]
+            dE = np.array([expPeak - calcPeak, 1.0])
+            lowlim = np.array([-1e5, 0])
+            highlim = np.array([1e5, np.inf])
+            
+            res_fn = (self.__e_shift_res_edge_jump__ 
+                     if self.edge_jump_interp is not None 
+                     else self.__e_shift_res__)
+            
+            res = least_squares(res_fn, dE, bounds=(lowlim, highlim),
+                              max_nfev=200, args=(calcSpec, self.expXAS), verbose=0)
+            
+            shifts_and_amps.append(res.x)
+            calcSpec_shifted = calcSpec.copy()
+            calcSpec_shifted[:, 0] = calcSpec_shifted[:, 0] + res.x[0]
+            calcSpec_shifted[:, 1] = calcSpec_shifted[:, 1] * res.x[1]
+            
+            if self.edge_jump_interp is not None:
+                calcSpec_shifted[:, 1] = self.__add_edge_jump__(calcSpec_shifted[:, 0], 
+                                                               calcSpec_shifted[:, 1])
+            
+            calc_specs_xas.append(calcSpec_shifted)
+            
+            # Save intermediate result
+            np.savetxt(f"XAS_Fit_oxy{int(oxy_val)}.dat", calcSpec_shifted)
+            print(f"    XAS energy shift: {res.x[0]:.4f}, amplitude: {res.x[1]:.4f}")
+        
+        print()
+        
+        # ========== PHASE 3: CALCULATE RIXS (if requested) ==========
+        calc_specs_rixs = []
+        if type == "RIXS":
+            print(f">>> PHASE 3: Running RIXS calculations in parallel...\n")
+            print(f"    Using XAS shifts from Phase 2 to adjust RIXS resonance energies...")
+            
+            # Prepare RIXS-only tasks with XAS shifts
+            rixs_tasks = []
+            for idx, (oxy_val, static_weight) in enumerate(self.oxidation_states):
+                parNames_oxy = parNames.copy()
+                parVals_oxy = parVals.copy()
+                
+                if 'oxy' in parNames_oxy:
+                    oxy_idx = parNames_oxy.index('oxy')
+                    parVals_oxy[oxy_idx] = oxy_val
+                else:
+                    parNames_oxy.append('oxy')
+                    parVals_oxy.append(oxy_val)
+                
+                # Pass the XAS shift for this oxidation state so it can be applied to RIXS
+                xas_shift = shifts_and_amps[idx][0]  # shifts_and_amps was populated in Phase 2
+                
+                # Find and display RIXS parameter with shift
+                for i, name in enumerate(parNames_oxy):
+                    if name == "RIXS":
+                        shifted_val = parVals_oxy[i] - xas_shift
+                        print(f"    oxy={oxy_val}: RIXS resonance {parVals_oxy[i]:.4f} -> {shifted_val:.4f} (shift: {xas_shift:.4f})")
+                        break
+                
+                rixs_tasks.append((idx, oxy_val, parNames_oxy, parVals_oxy, "RIXS", True, xas_shift))
+            
+            # Execute RIXS calculations in parallel
+            print(f"\nUsing {max_workers} parallel workers...")
+            
+            with ProcessPoolExecutor(max_workers=max_workers) as executor:
+                futures = {
+                    executor.submit(
+                        self._run_single_oxidation_state,
+                        idx, oxy_val, parNames_oxy, parVals_oxy, calc_type, use_rixs, xas_shift
+                    ): oxy_val
+                    for idx, oxy_val, parNames_oxy, parVals_oxy, calc_type, use_rixs, xas_shift in rixs_tasks
+                }
+                
+                for future in as_completed(futures):
+                    oxy_val = futures[future]
+                    try:
+                        result = future.result()
+                        # Update results_dict with RIXS data
+                        if oxy_val in results_dict:
+                            results_dict[oxy_val]['rixs_calc'] = result.get('rixs_calc')
+                            if result['error'] is not None:
+                                results_dict[oxy_val]['error'] = result['error']
+                        else:
+                            results_dict[oxy_val] = result
+                        
+                        if result['error'] is None:
+                            print(f"  ✓ Oxidation state {oxy_val}: RIXS calculation completed")
+                        else:
+                            print(f"  ✗ Oxidation state {oxy_val}: {result['error']}")
+                    except Exception as e:
+                        print(f"  ✗ Oxidation state {oxy_val}: Exception - {e}")
+                        if oxy_val in results_dict:
+                            results_dict[oxy_val]['error'] = str(e)
+            
+            print()
+            
+            # ========== PHASE 4: PROCESS RIXS RESULTS ==========
+            print(f">>> PHASE 4: Processing RIXS results...")
+            print()
+            
+            for idx, oxy_val in sorted_results:
+                print(f">>> Processing RIXS for oxidation state {idx+1}/{self.num_oxy_states}: oxy={oxy_val}")
+                
+                result = results_dict.get(oxy_val, {})
+                if result.get('error') is not None:
+                    print(f"WARNING: RIXS calculation failed for oxy={oxy_val}: {result['error']}")
+                    continue
+                
+                if result.get('rixs_calc') is not None:
+                    calcRIXS = result['rixs_calc'].copy()
+                    calc_specs_rixs.append(calcRIXS)
+                    print(f"    Loaded RIXS spectrum (shape: {calcRIXS.shape})")
+                    
+                    # Save intermediate RIXS result
+                    np.savetxt(f"RIXS_Fit_oxy{int(oxy_val)}.dat", calcRIXS)
+                else:
+                    print(f"    WARNING: RIXS spectrum not available for oxy={oxy_val}")
+            
+            print()
+        
+        # ========== BLEND SPECTRA ACROSS OXIDATION STATES ==========
+        print(f">>> Blending {self.num_oxy_states} oxidation state spectra...")
+        
+        # Blend XAS spectra
+        blended_xas = self._blend_spectra(calc_specs_xas, weights)
+        np.savetxt("XAS_Fit_Blended.dat", blended_xas)
+        
+        # Interpolate blended spectrum to experimental energy grid
+        blended_xas_interp = np.copy(self.expXAS)
+        blended_xas_interp[:, 1] = np.interp(self.expXAS[:, 0], blended_xas[:, 0], blended_xas[:, 1])
+        
+        # Compute XAS residual
+        diff = blended_xas_interp[:, 1] - self.expXAS[:, 1]
+        diff_xas = np.true_divide(diff, len(self.expXAS))
+        
+        # Blend RIXS if present
+        if type == "RIXS" and len(calc_specs_rixs) == self.num_oxy_states:
+            print(f"    Blending RIXS spectra...")
+            
+            # For RIXS, we need to interpolate to experimental energy grid
+            blended_rixs_interp = []
+            
+            for calcRIXS in calc_specs_rixs:
+                # Create interpolated version on experimental energy grid
+                calcRIXS_interp = np.copy(self.expRIXS)
+                for i in range(len(calcRIXS_interp[0, :]) - 1):
+                    calcRIXS_interp[:, i + 1] = np.interp(
+                        self.expRIXS[:, 0], calcRIXS[:, 0], calcRIXS[:, i + 1]
+                    )
+                blended_rixs_interp.append(calcRIXS_interp)
+            
+            # Blend interpolated RIXS (but preserve energy column from experimental grid)
+            blended_rixs = self._blend_spectra(blended_rixs_interp, weights)
+            
+            # Restore energy column to experimental grid (don't blend the energy axis)
+            blended_rixs[:, 0] = self.expRIXS[:, 0]
+            
+            # Concatenate all RIXS columns for fitting
+            calcRIXSCat = np.copy(blended_rixs[:, 1])
+            expRIXSCat = np.copy(self.expRIXS[:, 1])
+            
+            for i in range(len(blended_rixs[0, :]) - 2):
+                calcRIXSCat = np.hstack((calcRIXSCat, blended_rixs[:, i + 2]))
+                expRIXSCat = np.hstack((expRIXSCat, self.expRIXS[:, i + 2]))
+            
+            # Linear least squares for amplitude scaling
+            amp, res_nnls = nnls(np.array(calcRIXSCat[:, None]), expRIXSCat)
+            print(f"    RIXS amplitude scaling: {amp[0]:.4f}")
+            
+            # Apply scaling to blended RIXS
+            for i in range(len(blended_rixs[0, :]) - 1):
+                blended_rixs[:, i + 1] = amp[0] * blended_rixs[:, i + 1]
+            
+            np.savetxt("RIXS_Fit_Blended.dat", blended_rixs)
+            np.savetxt("RIXS_Exp_Trimmed.dat", self.expRIXS)
+            
+            # Compute RIXS residual
+            diff_rixs_data = blended_rixs[:, 1] - self.expRIXS[:, 1]
+            for i in range(len(blended_rixs[0, :]) - 2):
+                diff_rixs_data = np.hstack(
+                    (diff_rixs_data, blended_rixs[:, i + 2] - self.expRIXS[:, i + 2])
+                )
+            
+            print(f"    Chi2 (RIXS): {np.dot(diff_rixs_data, diff_rixs_data):.6e}")
+            
+            diff_rixs = np.true_divide(abs(blended_rixs[:, 1] - self.expRIXS[:, 1]),
+                                       len(self.expRIXS))
+            counter = 1
+            for i in range(len(blended_rixs[0, :]) - 2):
+                diff_rixs = np.hstack(
+                    (diff_rixs, 
+                     np.true_divide(abs(blended_rixs[:, i + 2] - self.expRIXS[:, i + 2]),
+                                   len(self.expRIXS)))
+                )
+                counter += 1
+            
+            diff_rixs2 = np.dot(diff_rixs, diff_rixs) / counter
+            diff_xas2 = np.dot(diff_xas, diff_xas)
+            
+            # Weighted combination of XAS and RIXS
+            if lsiter == 1:
+                global initialXAS, initialRIXS
+                initialXAS = diff_xas2
+                initialRIXS = diff_rixs2
+            
+            diff_weighted = 0.5 * (diff_xas2 / initialXAS) + 0.5 * (diff_rixs2 / initialRIXS)
+            
+            print(f"    Normalized XAS difference: {diff_xas2/initialXAS:.6e}")
+            print(f"    Normalized RIXS difference: {diff_rixs2/initialRIXS:.6e}")
+            print(f"    Weighted difference: {diff_weighted:.6e}")
+            
+            lsiter += 1
+            sys.stdout.flush()
+            
+            return diff_weighted
+        
+        else:
+            # XAS only
+            print(f"    Chi2 (XAS): {np.dot(diff, diff):.6e}")
+            sys.stdout.flush()
+            return diff_xas
 
+    
+    def __fit_pars__(self,type):
+        params = lmfit.Parameters()
+        for i in self.par_list:
+            if i[4] == 1:
+                params.add(i[0],value=i[1],min=i[2],max=i[3])
+
+    #QuantyRes(pars,type)
+        global lsiter
+        lsiter = 1
+
+        minimizer = lmfit.Minimizer(self.__quanty_res__,params,fcn_args=(self.par_list,type))
+        res = minimizer.minimize(method='powell',params=params,options={'xtol': 1e-12})
+
+        print("Final values: ")
+        print(res.params)
+
+
+
+    """
+    Configure the edge jump for the XAS calculation. The edge jump is modelled as a arctan function.
+
+    Parameters
+    ----------
+    edge_jumps: list of 3-element lists
+        List of edge jumps. Each element in the list is a list of 3 elements: [position, jump, slope]
+    x_range: list of floats
+        The range of x values to model the edge jump over
+    y_offset: float, optional
+        The y offset of the edge jump
+    display: bool, optional
+        If True, the edge jump will be displayed along with the experimental XASs
+    """
     def config_edge_jump(self, edge_jumps, x_range, y_offset=0, display=False):
         x_range = np.linspace(x_range[0], x_range[1], math.ceil((max(x_range)-min(x_range))/0.1))
         edge_jump_y = [y_offset] * len(x_range)
@@ -587,13 +944,30 @@ class QuantyLF:
     """
     def add_oxidation_state(self, oxy, weight=None):
         if oxy in [o[0] for o in self.oxidation_states]:
-            raise ValueError('Duplicate oxidation state')
-        if weight is not None and not 0 <= float(weight) <= 1:
-            raise ValueError('Weight must be in [0, 1]')
+            raise ValueError(f"Oxidation state {oxy} already added")
+        
         self.oxidation_states.append((oxy, weight))
         self.use_multi_oxy = True
         self.num_oxy_states = len(self.oxidation_states)
+        
+        # If weight is None, add it as a fittable parameter
+        if weight is None:
+            weight_name = f"OxyWeight_{int(oxy)}"
+            # Default to equal weighting
+            default_weight = 1.0 / self.num_oxy_states
+            # Allow weights from 0.001 to 1.0 (1.0 is needed when only 1 state is present)
+            self.add_par(weight_name, default_weight, 
+                        interv=[0.001, 1.0], from_file=False)
+            print(f"Added fittable parameter: {weight_name} (initial value: {default_weight:.4f})")
+        else:
+            # Validate static weight
+            if weight <= 0 or weight > 1:
+                raise ValueError(f"Weight must be between 0 and 1, got {weight}")
+            print(f"Added oxidation state {oxy} with fixed weight {weight:.4f}")
 
+    """
+    Reset all oxidation states and return to single-state mode.
+    """
     def reset_oxidation_states(self):
         # Remove any OxyWeight parameters from par_list
         self.par_list = [p for p in self.par_list if not p[0].startswith('OxyWeight_')]
@@ -791,11 +1165,59 @@ class QuantyLF:
         Guassian broadening parameter
     """
     def add_broadening(self, type, lorenzians, gamma=0):
-        # Exact original single-state parameter convention.
-        self.add_par(type + '_Gamma', gamma)
-        for center, width in lorenzians:
-            self.add_par(type + '_Broad', f'{center} {width}', from_file=False)
+        """
+        Add broadening to the XAS or RIXS data
 
+        Parameters
+        ----------
+        type: str
+            "XAS" or "RIXS"
+        lorenzians: list of 2-element lists
+            List of lorentzian broadening parameters (center, width)
+        gamma: float, optional
+            Gaussian broadening parameter
+        """
+        # Validate inputs
+        if gamma < 0:
+            raise ValueError(f"Gamma must be non-negative, got {gamma}")
+        
+        for idx, (center, width) in enumerate(lorenzians):
+            if width <= 0:
+                raise ValueError(f"Lorentzian width must be positive, got {width}")
+        
+        # Store in broadening_pars dict (not in par_list)
+        self.broadening_pars[type] = {
+            'gamma': gamma,
+            'lorentzians': lorenzians
+        }
+        
+        print(f"Added broadening for {type}: gamma={gamma}, {len(lorenzians)} lorentzians")
+
+    def __write_broadening_to_file__(self, f, type):
+        """
+        Write broadening parameters for a given type to ParVals.txt file.
+        Writes in Lua-compatible format: one line per lorentzian with two values.
+        """
+        if type not in self.broadening_pars:
+            return
+        
+        broad_config = self.broadening_pars[type]
+        
+        # Write Gamma (Gaussian broadening)
+        f.write(f"{type}_Gamma {broad_config['gamma']}\n")
+        
+        # Write each lorentzian on its own line with center and width
+        for center, width in broad_config['lorentzians']:
+            f.write(f"{type}_Broad {center} {width}\n")
+
+    """
+    Fit the parameters of the model to the experimental data
+
+    Parameters
+    ----------
+    mode: str
+        "XAS" or "RIXS". If "XAS", only the XAS data is fitted. If "RIXS", both XAS and RIXS data is fitted
+    """
     def fit(self, type):        
         self.__fit_pars__(type)
 
@@ -878,8 +1300,6 @@ class QuantyLF:
     """
     def set_par_file(self, par_file):
         self.par_file = par_file
-        self.file_par_dict = {}
-        self.__read_par_file__()
 
 
 
@@ -894,43 +1314,67 @@ class QuantyLF:
         List of parameters to ignore for export, default set to ['XAS_Gamma', 'XAS_Broad', 'RIXS_Gamma', 'RIXS_Broad', 'RIXS', 'VfScale', 'Gamma1']
     """
     def export_pars(self, path='ExportedPars.csv', ignore_pars = ['XAS_Gamma', 'XAS_Broad', 'RIXS_Gamma', 'RIXS_Broad', 'RIXS', 'VfScale', 'Gamma1']):
-        ion = self.__get_pars__('ion', required=True)[0]
-        oxy = self.__get_pars__('oxy', required=True)[0]
+        """
+        Exports all parameters to a csv file. All scaling factors will be applied.
+        For multi-oxidation-state fits, exports parameters for each oxidation state.
 
-        zeta_3d, F2dd, F4dd, zeta_2p, F2pd, G1pd, G3pd, Xzeta_3d, XF2dd, XF4dd = get_slater_integrals(ion, oxy)
+        Parameters
+        ----------
+        path: str, optional
+            Path and filename to be saved to
+        ignore_pars: list of str, optional
+            List of parameters to ignore for export
+        """
+        # Get oxidation state(s) - handle both single and multi-oxy
+        oxy_values = self.__get_pars__('oxy', required=True)
+        
+        # For each oxidation state, export parameters
+        for oxy_idx, oxy_val in enumerate(oxy_values):
+            export_par_list = []
+            
+            # Get Slater integrals for this oxidation state
+            ion = self.__get_pars__('ion', required=True)[0]
+            zeta_3d, F2dd, F4dd, zeta_2p, F2pd, G1pd, G3pd, Xzeta_3d, XF2dd, XF4dd = get_slater_integrals(ion, oxy_val)
 
-        export_par_list = []
-        for par in self.par_list:
-            name = par[0]
-            val = par[1]
-            if name in ignore_pars:
-                continue
+            for par in self.par_list:
+                name = par[0]
+                val = par[1]
+                if name in ignore_pars:
+                    continue
 
-            # apply scaling factors
-            match name:
-                case 'tenDqF':
-                    tenDq = self.__get_pars__('tenDq', required=True)[0]
-                    export_par_list.append([name, float(val) * float(tenDq)])
-                case 'zeta_2p':
-                    export_par_list.append([name, float(val) * float(zeta_2p)])
-                case 'zeta_3d':
-                    export_par_list.append([name, float(val) * float(zeta_3d)])
-                case 'Xzeta_3d':
-                    export_par_list.append([name, float(val) * float(Xzeta_3d)])
-                case 'Fdd':
-                    export_par_list.append(['F2dd', float(val) * float(F2dd)])
-                    export_par_list.append(['F4dd', float(val) * float(F4dd)])
-                case 'XFdd':
-                    export_par_list.append(['XF2dd', float(val) * float(XF2dd)])
-                    export_par_list.append(['XF4dd', float(val) * float(XF4dd)])               
-                case 'Fpd':
-                    export_par_list.append(['F2pd', float(val) * float(F2pd)])
-                case 'Gpd':
-                    export_par_list.append(['G1pd', float(val) * float(G1pd)])
-                    export_par_list.append(['G3pd', float(val) * float(G3pd)])
-                case _:
-                    export_par_list.append([name, val])
+                # apply scaling factors
+                match name:
+                    case 'tenDqF':
+                        tenDq = self.__get_pars__('tenDq', required=True)[0]
+                        export_par_list.append([name, float(val) * float(tenDq)])
+                    case 'zeta_2p':
+                        export_par_list.append([name, float(val) * float(zeta_2p)])
+                    case 'zeta_3d':
+                        export_par_list.append([name, float(val) * float(zeta_3d)])
+                    case 'Xzeta_3d':
+                        export_par_list.append([name, float(val) * float(Xzeta_3d)])
+                    case 'Fdd':
+                        export_par_list.append(['F2dd', float(val) * float(F2dd)])
+                        export_par_list.append(['F4dd', float(val) * float(F4dd)])
+                    case 'XFdd':
+                        export_par_list.append(['XF2dd', float(val) * float(XF2dd)])
+                        export_par_list.append(['XF4dd', float(val) * float(XF4dd)])               
+                    case 'Fpd':
+                        export_par_list.append(['F2pd', float(val) * float(F2pd)])
+                    case 'Gpd':
+                        export_par_list.append(['G1pd', float(val) * float(G1pd)])
+                        export_par_list.append(['G3pd', float(val) * float(G3pd)])
+                    case _:
+                        export_par_list.append([name, val])
 
-        export_par_list = np.asarray(export_par_list)
-        np.savetxt('ExportedPars.csv', export_par_list, delimiter=',', fmt="%s")
+            export_par_list = np.asarray(export_par_list)
+            
+            # For multi-oxy, append oxidation state to filename
+            if len(oxy_values) > 1:
+                export_path = path.replace('.csv', f'_oxy{int(oxy_val)}.csv')
+            else:
+                export_path = path
+            
+            np.savetxt(export_path, export_par_list, delimiter=',', fmt="%s")
+            print(f">>> Exported parameters for oxy={oxy_val} to: {export_path}")
         

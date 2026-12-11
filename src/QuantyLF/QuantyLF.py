@@ -544,7 +544,9 @@ class QuantyLF:
                 for name, val in common:
                     if name not in ('oxy','XAS') and not name.startswith('oxy_'):
                         f.write(f'{name} {val}\n')
-                f.write(f'oxy {states[0]}\nXAS 0\n')
+                # Master file records the mixture, not an arbitrary single oxy.
+                # Each temporary Quanty file still receives its actual oxy value.
+                f.write('XAS 0\n')
                 for oxy, weight in self._current_weights.items():
                     f.write(f'oxy_{state_key(oxy)} {weight:.16g}\n')
                 f.flush()
@@ -561,7 +563,6 @@ class QuantyLF:
             print('=====================', flush=True)
             for name, value in common:
                 print(name, value, flush=True)
-            print('oxy', states[0], flush=True)
             for oxy, weight in self._current_weights.items():
                 print('oxy_' + state_key(oxy), weight, flush=True)
             print('=====================', flush=True)

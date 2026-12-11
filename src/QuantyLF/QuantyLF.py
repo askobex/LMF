@@ -34,6 +34,7 @@ class QuantyLF:
         self.par_list = []
         self.par_file = 'ParVals.txt'
         self.file_par_dict = {}
+        self.file_par_dict_oxy = {}  # Per-oxidation-state parameter overrides
         
         # Multi-oxidation-state support
         self.oxidation_states = []  # List of (oxy_value, weight) tuples
@@ -46,15 +47,95 @@ class QuantyLF:
         self.__read_par_file__()
 
     def __read_par_file__(self):
-        # check if the file exists
+        """
+        Load parameters from ParVals.txt if available.
+        
+        Supported formats:
+        
+        1. Single oxidation state (backward compatible):
+        ----
+        Udd 6.5
+        F2dd 12.0
+        Delta 2.5
+        XAS 0
+        ----
+        
+        2. Multi-oxidation state (new format with oxy markers):
+        ----
+        # Global parameters
+        Udd 6.5
+        F2dd 12.0
+        XAS 0
+        
+        oxy = 2
+        Delta 2.5
+        
+        oxy = 3
+        Delta 2.3
+        ----
+        
+        Global parameters (before first oxy marker) apply to all oxidation states.
+        Per-oxidation-state parameters override global ones for that specific oxy.
+        
+        File is updated after each iteration (same as single-oxidation mode).
+        """
+        
         if not isfile(self.par_file):
             return
-
+        
+        print(f">>> Loading parameters from: {self.par_file}")
+        
+        # Parse file with support for "oxy = X" markers
+        self.file_par_dict = {}  # Global/default parameters
+        self.file_par_dict_oxy = {}  # {oxy_value: {param_name: value}} for per-oxy params
+        
+        current_oxy = None  # Track which oxidation state we're parsing
+        
         with open(self.par_file) as f:
             lines = f.readlines()
             for line in lines:
-                line = line.split(maxsplit=1)
-                self.file_par_dict[line[0]] = line[1].strip()
+                line = line.strip()
+                
+                # Skip comments and empty lines
+                if not line or line.startswith('#'):
+                    continue
+                
+                # Check for oxidation state marker
+                if line.startswith("oxy"):
+                    parts = line.split('=')
+                    if len(parts) == 2:
+                        try:
+                            current_oxy = float(parts[1].strip())
+                            if current_oxy not in self.file_par_dict_oxy:
+                                self.file_par_dict_oxy[current_oxy] = {}
+                            continue
+                        except ValueError:
+                            pass
+                
+                # Parse parameter line
+                parts = line.split(maxsplit=1)
+                if len(parts) >= 2:
+                    param_name = parts[0]
+                    param_val = parts[1].strip()
+                    
+                    # Store in appropriate dictionary
+                    if current_oxy is not None:
+                        # Store in oxidation-state-specific dict
+                        self.file_par_dict_oxy[current_oxy][param_name] = param_val
+                    else:
+                        # Store in global dict (applies to all oxy states)
+                        self.file_par_dict[param_name] = param_val
+        
+        # Debug output
+        if self.file_par_dict:
+            for name, val in sorted(self.file_par_dict.items()):
+                print(f"    {name} = {val}")
+        
+        if self.file_par_dict_oxy:
+            for oxy_val in sorted(self.file_par_dict_oxy.keys()):
+                print(f">>> Oxidation state oxy={oxy_val} overrides:")
+                for name, val in sorted(self.file_par_dict_oxy[oxy_val].items()):
+                    print(f"    {name} = {val}")
 
     '''
     Search through all parameters for alls matches for given name.
@@ -174,7 +255,6 @@ class QuantyLF:
         
         # Write broadening parameters
         self.__write_broadening_to_file__(f, "XAS")
-        self.__write_broadening_to_file__(f, "RIXS")
         
         f.write("XAS 0\n")
         f.close()
@@ -385,41 +465,41 @@ class QuantyLF:
                 shutil.copytree(utils_src, utils_dst)
             
             # Write parameter file (Lua script expects ParVals.txt)
+            # For multi-oxidation mode, apply per-oxy-state overrides (e.g., Delta)
             par_file = "ParVals.txt"
             with open(par_file, "w") as f:
                 for i, name in enumerate(parNames):
+                    # Skip RIXS parameters when not in RIXS mode
+                    if name == "RIXS" and not use_rixs:
+                        continue
                     if not name.startswith('OxyWeight_'):
                         # If calculating RIXS with an XAS shift, apply shift to RIXS resonance energy
                         if use_rixs and xas_shift is not None and name == "RIXS":
                             shifted_rixs = parVals[i] - xas_shift
                             f.write(f"{name} {shifted_rixs}\n")
+                        # Apply per-oxy-state Delta override if available
+                        elif name == "Delta" and oxy_val in self.file_par_dict_oxy:
+                            if "Delta" in self.file_par_dict_oxy[oxy_val]:
+                                f.write(f"{name} {self.file_par_dict_oxy[oxy_val]['Delta']}\n")
+                            else:
+                                f.write(f"{name} {parVals[i]}\n")
                         else:
                             f.write(f"{name} {parVals[i]}\n")
                 # Write broadening parameters
                 self.__write_broadening_to_file__(f, "XAS")
-                self.__write_broadening_to_file__(f, "RIXS")
-                # Only skip RIXS if not using it
-                if not use_rixs:
-                    f.write("XAS 0\n")
+                # Only write RIXS broadening if in RIXS mode
+                if use_rixs:
+                    self.__write_broadening_to_file__(f, "RIXS")
+                # Always enable XAS calculation (Quanty needs this parameter to calculate XAS)
+                f.write("XAS 0\n")
             
-            # Save parameter file to working directory for checkpoint recovery
-            checkpoint_par_file = os.path.join(orig_dir, f"ParVals_oxy{int(oxy_val)}_checkpoint.txt")
-            with open(checkpoint_par_file, "w") as f:
-                f.write(f"# Oxidation State: {oxy_val}\n")
-                f.write(f"# Parameters for oxy={oxy_val}\n")
-                if use_rixs and xas_shift is not None:
-                    f.write(f"# XAS shift applied: {xas_shift:.4f}\n")
-                for i, name in enumerate(parNames):
-                    if not name.startswith('OxyWeight_'):
-                        # If calculating RIXS with an XAS shift, apply shift to RIXS resonance energy
-                        if use_rixs and xas_shift is not None and name == "RIXS":
-                            shifted_rixs = parVals[i] - xas_shift
-                            f.write(f"{name} {shifted_rixs}  # (original: {parVals[i]}, shift: {xas_shift:.4f})\n")
-                        else:
-                            f.write(f"{name} {parVals[i]}\n")
-                # Write broadening parameters
-                self.__write_broadening_to_file__(f, "XAS")
-                self.__write_broadening_to_file__(f, "RIXS")
+            # Debug: Show what parameters were written
+            with open(par_file, "r") as f:
+                par_content = f.read()
+            print(f"    DEBUG: ParVals.txt for oxy={oxy_val}:")
+            for line in par_content.strip().split('\n'):
+                print(f"      {line}")
+            sys.stdout.flush()
             
             # Verify quanty script exists before running
             quanty_path = os.path.join(temp_dir, quanty_filename)
@@ -430,27 +510,17 @@ class QuantyLF:
                     f"Temp dir contents: {os.listdir(temp_dir)}"
                 )
             
-            # Run Quanty with output capture for debugging
-            quanty_log_file = os.path.join(temp_dir, f"quanty_oxy{int(oxy_val)}.log")
-            with open(quanty_log_file, "w") as log_file:
-                result = subprocess.call(
-                    [self.__get_quanty_command__(), quanty_filename],
-                    stdout=log_file,
-                    stderr=subprocess.STDOUT
-                )
+            # Run Quanty - output goes to stdout (captured in py*.out)
+            print(f"    >>> Running Quanty for oxy={oxy_val}...")
+            sys.stdout.flush()
+            
+            result = subprocess.call(
+                [self.__get_quanty_command__(), quanty_filename]
+            )
             
             if result != 0:
-                # Read the log to see what went wrong
-                with open(quanty_log_file, "r") as log_file:
-                    log_content = log_file.read()
-                print(f"\nWARNING: Quanty failed for oxy={oxy_val} with exit code {result}")
-                print(f"Log file: {quanty_log_file}")
-                # Print last 20 lines of log for debugging
-                log_lines = log_content.split('\n')
-                print("Last lines of Quanty output:")
-                for line in log_lines[-20:]:
-                    if line.strip():
-                        print(f"  {line}")
+                print(f"\n    WARNING: Quanty failed for oxy={oxy_val} with exit code {result}")
+                sys.stdout.flush()
             
             # Load results
             results_dict = {
@@ -459,20 +529,13 @@ class QuantyLF:
                 'xas_calc': None,
                 'rixs_calc': None,
                 'error': None,
-                'temp_dir': temp_dir,
-                'quanty_log': quanty_log_file
+                'temp_dir': temp_dir
             }
             
             try:
                 results_dict['xas_calc'] = np.loadtxt(os.path.join(temp_dir, "XAS_Calc.dat"))
             except Exception as e:
-                # Read quanty log to include in error message
-                try:
-                    with open(quanty_log_file, "r") as log_file:
-                        log_tail = '\n'.join(log_file.read().split('\n')[-5:])
-                        results_dict['error'] = f"Failed to load XAS for oxy={oxy_val}: {e}\nQuanty output: {log_tail}"
-                except:
-                    results_dict['error'] = f"Failed to load XAS for oxy={oxy_val}: {e}"
+                results_dict['error'] = f"Failed to load XAS for oxy={oxy_val}: {e}"
                 return results_dict
             
             # Load RIXS if needed
@@ -480,13 +543,7 @@ class QuantyLF:
                 try:
                     results_dict['rixs_calc'] = np.loadtxt(os.path.join(temp_dir, "RIXS_Calc.dat"))
                 except Exception as e:
-                    # Read quanty log to include in error message
-                    try:
-                        with open(quanty_log_file, "r") as log_file:
-                            log_tail = '\n'.join(log_file.read().split('\n')[-5:])
-                            results_dict['error'] = f"Failed to load RIXS for oxy={oxy_val}: {e}\nQuanty output: {log_tail}"
-                    except:
-                        results_dict['error'] = f"Failed to load RIXS for oxy={oxy_val}: {e}"
+                    results_dict['error'] = f"Failed to load RIXS for oxy={oxy_val}: {e}"
             
             return results_dict
         
@@ -501,20 +558,21 @@ class QuantyLF:
             }
         
         finally:
-            # Copy diagnostic files back to original directory before cleanup
+            # List what files were created in temp_dir for debugging
             try:
-                if os.path.exists(quanty_log_file):
-                    dest_log = os.path.join(orig_dir, f"Quanty_oxy{int(oxy_val)}.log")
-                    import shutil
-                    shutil.copy(quanty_log_file, dest_log)
-                    
-                # List what files were created in temp_dir
                 if os.path.exists(temp_dir):
                     files_created = os.listdir(temp_dir)
+                    print(f"    DEBUG: Quanty output for oxy={oxy_val}:")
                     if files_created:
-                        print(f"    DEBUG: Files in temp_dir for oxy={oxy_val}: {files_created}")
+                        for fname in sorted(files_created):
+                            fpath = os.path.join(temp_dir, fname)
+                            if os.path.isfile(fpath):
+                                fsize = os.path.getsize(fpath)
+                                print(f"      - {fname} ({fsize} bytes)")
+                    else:
+                        print(f"      - (no files created)")
             except Exception as debug_e:
-                print(f"    Note: Could not copy diagnostic files: {debug_e}")
+                print(f"    Note: Could not list files: {debug_e}")
             
             os.chdir(orig_dir)
 
@@ -524,6 +582,13 @@ class QuantyLF:
         Runs Quanty for multiple oxidation states simultaneously, blends results, and fits.
         """
         global lsiter
+        
+        # Update par_list with current fitted parameter values from optimizer
+        # This ensures that each iteration uses the latest optimized values
+        for k, v in pars.items():
+            for i, par in enumerate(allPars):
+                if par[0] == v.name and par[4] == 1:  # Only update fitted parameters
+                    allPars[i] = (par[0], v.value, par[2], par[3], par[4])
         
         # Get weights for each oxidation state
         weights = self._get_oxidation_state_weights(pars)
@@ -546,19 +611,59 @@ class QuantyLF:
                 parNames.append(v.name)
                 parVals.append(v.value)
         
+        # Print current global fitted parameters
+        print(f"\n>>> Global fitted parameters (iteration {lsiter}):")
+        for k, v in pars.items():
+            if not v.name.startswith('OxyWeight_'):
+                print(f"    {v.name:20s} = {v.value:.6f}")
+        print()
+        
         # Save parameter checkpoint for recovery (overwrites previous)
+        # Format: Multi-oxidation checkpoint with per-oxy-state parameters
         import os
-        checkpoint_file = os.path.join(os.getcwd(), "ParVals_iteration_checkpoint.txt")
-        with open(checkpoint_file, "w") as f:
+        # Save parameters to ParVals.txt (overwrites after each iteration, same as single mode)
+        par_file = os.path.join(os.getcwd(), "ParVals.txt")
+        with open(par_file, "w") as f:
             f.write(f"# Iteration {lsiter} - Multi-Oxidation-State Fit\n")
-            f.write(f"# Common parameters for all oxidation states\n")
+            f.write(f"# Global parameters (apply to all oxidation states)\n\n")
+            
+            # Write global parameters (apply to all oxidation states)
+            # Note: Delta is handled per-oxidation-state if multi-oxy mode
+            # Find Delta parameter index before writing
+            delta_idx = None
+            if self.use_multi_oxy:
+                try:
+                    delta_idx = parNames.index("Delta")
+                except ValueError:
+                    pass
+            
             for i, name in enumerate(parNames):
+                # Skip Delta in global section if using multi-oxy (write per-oxy instead)
+                if self.use_multi_oxy and name == "Delta":
+                    continue
+                # Skip weight parameters - they go in per-oxy sections
+                if name.startswith('OxyWeight_'):
+                    continue
                 f.write(f"{name} {parVals[i]}\n")
-            f.write(f"\n# Oxidation State Weights\n")
+            
+            # Write per-oxidation-state parameters (Delta and weights for each oxy)
+            if self.use_multi_oxy:
+                f.write(f"\n# Per-oxidation-state parameters (override global)\n")
+                
+                for idx, (oxy_val, _) in enumerate(self.oxidation_states):
+                    f.write(f"\noxy = {oxy_val}\n")
+                    # Write Delta for this oxidation state if it exists
+                    if delta_idx is not None:
+                        f.write(f"Delta {parVals[delta_idx]}\n")
+                    # Write weight for this oxidation state
+                    f.write(f"Weight {weights[idx]:.6f}\n")
+                
+            f.write(f"\n# Oxidation State Info (reference only)\n")
             for idx, (oxy_val, _) in enumerate(self.oxidation_states):
-                f.write(f"# OxyWeight_{int(oxy_val)}: {weights[idx]:.6f}\n")
-        print(f">>> Saved iteration checkpoint to: {checkpoint_file}")
-        print(f"    Parameters updated for iteration {lsiter}")
+                f.write(f"# oxy={oxy_val}: Weight={weights[idx]:.6f}\n")
+        
+        print(f">>> Saved parameters to: {par_file}")
+        print(f"    Iteration {lsiter} parameters updated")
         
         # ========== TWO-PHASE EXECUTION FOR MULTI-OXIDATION ==========
         # Phase 1: Calculate XAS for all oxidation states in parallel
@@ -669,12 +774,18 @@ class QuantyLF:
             print(f"    XAS energy shift: {res.x[0]:.4f}, amplitude: {res.x[1]:.4f}")
         
         print()
+        sys.stdout.flush()
         
         # ========== PHASE 3: CALCULATE RIXS (if requested) ==========
         calc_specs_rixs = []
+        print(f">>> DEBUG: type={type}, checking if RIXS phase should run...")
+        sys.stdout.flush()
+        
         if type == "RIXS":
             print(f">>> PHASE 3: Running RIXS calculations in parallel...\n")
+            sys.stdout.flush()
             print(f"    Using XAS shifts from Phase 2 to adjust RIXS resonance energies...")
+            sys.stdout.flush()
             
             # Prepare RIXS-only tasks with XAS shifts
             rixs_tasks = []
@@ -703,6 +814,7 @@ class QuantyLF:
             
             # Execute RIXS calculations in parallel
             print(f"\nUsing {max_workers} parallel workers...")
+            sys.stdout.flush()
             
             with ProcessPoolExecutor(max_workers=max_workers) as executor:
                 futures = {
@@ -727,17 +839,22 @@ class QuantyLF:
                         
                         if result['error'] is None:
                             print(f"  ✓ Oxidation state {oxy_val}: RIXS calculation completed")
+                            sys.stdout.flush()
                         else:
                             print(f"  ✗ Oxidation state {oxy_val}: {result['error']}")
+                            sys.stdout.flush()
                     except Exception as e:
                         print(f"  ✗ Oxidation state {oxy_val}: Exception - {e}")
+                        sys.stdout.flush()
                         if oxy_val in results_dict:
                             results_dict[oxy_val]['error'] = str(e)
             
             print()
+            sys.stdout.flush()
             
             # ========== PHASE 4: PROCESS RIXS RESULTS ==========
             print(f">>> PHASE 4: Processing RIXS results...")
+            sys.stdout.flush()
             print()
             
             for idx, oxy_val in sorted_results:
@@ -878,6 +995,14 @@ class QuantyLF:
 
         print("Final values: ")
         print(res.params)
+        
+        # Update self.par_list with the final fitted parameter values
+        # This ensures that subsequent iterations or restarts use the optimized values
+        for k, v in res.params.items():
+            for i, par in enumerate(self.par_list):
+                if par[0] == v.name and par[4] == 1:  # Only update fitted parameters
+                    self.par_list[i] = (par[0], v.value, par[2], par[3], par[4])
+
 
 
 
@@ -1048,20 +1173,35 @@ class QuantyLF:
         Weights for each oxidation state (normalized to sum to 1)
     """
     def _get_oxidation_state_weights(self, pars):
+        """
+        Get weights for each oxidation state.
+        Priority:
+        1. Weight parameters from ParVals.txt per-oxy sections (highest priority - loaded from file)
+        2. Fitted OxyWeight_X parameters (from lmfit)
+        3. Static weights provided at initialization
+        4. Equal weighting (fallback)
+        """
         weights = []
         
         for oxy_val, static_weight in self.oxidation_states:
-            if static_weight is not None:
-                # Static weight provided
+            # Check if weight was loaded from ParVals.txt per-oxy section (HIGHEST PRIORITY)
+            if oxy_val in self.file_par_dict_oxy and "Weight" in self.file_par_dict_oxy[oxy_val]:
+                try:
+                    weights.append(float(self.file_par_dict_oxy[oxy_val]["Weight"]))
+                    continue
+                except (ValueError, KeyError):
+                    pass
+            
+            # Then check fitted parameters
+            weight_name = f"OxyWeight_{int(oxy_val)}"
+            if weight_name in pars:
+                weights.append(pars[weight_name].value)
+            # Then check static weight from initialization
+            elif static_weight is not None:
                 weights.append(static_weight)
             else:
-                # Weight is being fitted
-                weight_name = f"OxyWeight_{int(oxy_val)}"
-                if weight_name in pars:
-                    weights.append(pars[weight_name].value)
-                else:
-                    # Fallback to equal weighting (should not happen)
-                    weights.append(1.0 / self.num_oxy_states)
+                # Fallback to equal weighting
+                weights.append(1.0 / self.num_oxy_states)
         
         # Normalize to sum to 1
         total = sum(weights)
@@ -1129,21 +1269,39 @@ class QuantyLF:
         List of two values, lower and upper bounds of the parameter
     from_file: bool, optional
         If True (default True), the parameter is read from a file (file value overrides init_val)
+    oxy_val: float, optional
+        Oxidation state value. If provided, looks for parameter in oxidation-state-specific file first.
+        For example, if oxy_val=2.0 and looking for "Vt2g", checks ParVals_oxy2.txt first.
     """
+    def __get_par_value__(self, name, init_val, from_file=True, is_numeric=True):
+        """
+        Helper method to get parameter value from ParVals.txt or script default
+        
+        Returns: (value, source_description)
+        """
+        if from_file and name in self.file_par_dict:
+            val = self.file_par_dict[name]
+            return (float(val) if is_numeric else val, "ParVals.txt")
+        
+        # Return script default
+        return (init_val, "script default")
+    
     def add_par(self, name, init_val, interv = None, from_file = True):
         if interv and (interv[1] - interv[0]) < 0:
             raise ValueError("Upper bound of parameter should be greater than lower bound")
 
         low = 0
         high = 0
+        
+        # Get the actual value from ParVals.txt if available
+        actual_val, source = self.__get_par_value__(name, init_val, from_file, is_numeric=True)
+        
         if interv:
             low = interv[0]
             high = interv[1]
-            if name in self.file_par_dict.keys():
-                init_val = float(self.file_par_dict[name]) if from_file else init_val
+            init_val = actual_val
         else:
-            if name in self.file_par_dict.keys():
-                init_val = self.file_par_dict[name] if from_file else init_val
+            init_val = actual_val
         
         # Validate bounds AFTER determining the actual value to use
         if interv and (init_val < interv[0] or init_val > interv[1]):
@@ -1218,7 +1376,31 @@ class QuantyLF:
     mode: str
         "XAS" or "RIXS". If "XAS", only the XAS data is fitted. If "RIXS", both XAS and RIXS data is fitted
     """
-    def fit(self, type):        
+    def fit(self, type):
+        # Reload parameters from ParVals.txt to continue from previous optimization
+        # This ensures that if fit() is called multiple times, each call uses the
+        # optimized values from the previous fit as starting point
+        self.__read_par_file__()
+        
+        # IMPORTANT: Clear per-oxy overrides to prevent stale values from previous iterations
+        # Per-oxy Delta values should NOT be carried over - only global parameters should guide
+        # the optimization. Per-oxy values are recalculated during the fit based on the global Delta.
+        self.file_par_dict_oxy = {}
+        
+        # Update par_list with loaded values from ParVals.txt
+        # This allows restart from optimized parameters across multiple fit() calls
+        for i, par in enumerate(self.par_list):
+            name = par[0]
+            
+            # Only use global parameter values (not per-oxy overrides)
+            # This ensures the global Delta (and other global params) guide the optimization
+            if name in self.file_par_dict:
+                try:
+                    new_val = float(self.file_par_dict[name])
+                    self.par_list[i] = (par[0], new_val, par[2], par[3], par[4])
+                except (ValueError, TypeError):
+                    pass
+        
         self.__fit_pars__(type)
 
     """

@@ -133,7 +133,50 @@ class QuantyLF:
                 atanerr[i] = np.arctan2(calcSpecNew[i]-calcSpecNew[i-1],expSpec[i,0]-expSpec[i-1,0]) - np.arctan2(expSpec[i,1]-expSpec[i-1,1],expSpec[i,0]-expSpec[i-1,0])        
         return atanerr
 
-    
+    def convert_broadening(self, parNames, parVals):
+
+        newNames = []
+        newVals = []
+
+        broadening = {}
+
+        for name, value in zip(parNames, parVals):
+
+            if "_Broad_center_" in name:
+
+                prefix, idx = name.split("_Broad_center_")
+
+                key = (prefix, int(idx))
+
+                broadening.setdefault(key, {})["center"] = value
+
+            elif "_Broad_width_" in name:
+
+                prefix, idx = name.split("_Broad_width_")
+
+                key = (prefix, int(idx))
+
+                broadening.setdefault(key, {})["width"] = value
+
+            else:
+                newNames.append(name)
+                newVals.append(value)
+
+        for (prefix, idx), values in sorted(broadening.items()):
+
+            if "center" not in values or "width" not in values:
+                raise ValueError(
+                    f"Incomplete broadening parameters: {prefix}, {idx}"
+                )
+
+            newNames.append(prefix + "_Broad")
+
+            newVals.append(
+                f"{values['center']} {values['width']}"
+            )
+
+        return newNames, newVals
+   
     #A function which runs a Quanty calculation for a given set of parameters,
     #then compares the resulting spectrum against an experimental spectrum
     #read from file, and returns the difference between the spectra
@@ -149,7 +192,7 @@ class QuantyLF:
     def __quanty_res_single_oxy__(self, pars, allPars, type):
 
         global lsiter
-        
+        #parNames, parVals = self.convert_broadening(parNames,parVals)
         #create a list of the names of the pars being fitted and the other pars which are not
         parNames = [x[0] for x in allPars if x[4] <= 0]
         parVals = [x[1] for x in allPars if x[4] <= 0]
@@ -157,7 +200,9 @@ class QuantyLF:
         for k,v in pars.items():
             parNames.append(v.name)
             parVals.append(v.value)
-
+            
+        parNames, parVals = self.convert_broadening(parNames,parVals)
+        
         #Write the current parameters to file, so Quanty can read
         #them and do the calculation. Note for this part we make
         #sure not to write any RIXS energy parameters, because the

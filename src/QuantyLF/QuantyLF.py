@@ -651,7 +651,9 @@ class QuantyLF:
         self._evaluation_count = 0
         self._initial_errors = None
         minimizer = lmfit.Minimizer(self.__quanty_res__, params, fcn_args=(self.par_list, type))
-        result = minimizer.minimize(method='powell', params=params, options={'xtol':1e-12})
+        #result = minimizer.minimize(method='powell', params=params, options={'xtol':1e-12})
+        result = minimizer.minimize(method='powell',params=params,options={'xtol': 1e-4,'ftol': 1e-4,'maxiter': 200,'maxfev': 2000})
+        #result = minimizer.minimize(method='least_squares',params=params,max_nfev=500,ftol=1e-5,xtol=1e-5,gtol=1e-5)
         print('Final values:', result.params, flush=True)
         return result
 

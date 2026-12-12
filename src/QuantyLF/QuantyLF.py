@@ -15,7 +15,7 @@ import platform
 from .cases.utils.slater_integrals import get_slater_integrals
 
 from multiprocessing import Process
-from concurrent.futures import ProcessPoolExecutor, as_completed
+from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor, as_completed
 import pickle
 import tempfile
 import os
@@ -39,6 +39,8 @@ class QuantyLF:
         self.oxidation_states = []  # List of (oxy_value, weight) tuples
         self.num_oxy_states = 1     # Number of oxidation states
         self.use_multi_oxy = False  # Flag for multi-oxy mode
+        self.max_oxy_workers = None  # None: one Quanty process per oxidation state
+        self.quanty_extra_files = []  # Optional Lua support files copied into each worker
         
         self.__read_par_file__()
 
@@ -496,25 +498,41 @@ class QuantyLF:
                 for name, value in quanty_lines(oxy, shift):
                     f.write(f'{name} {value}\n')
         def execute(directory, oxy, mode):
+            # subprocess cwd is isolated per worker; never os.chdir() in threads.
             print(f'\n{"="*65}\nQuanty {mode} calculation | oxidation state {oxy}\n{"="*65}', flush=True)
-            previous = os.getcwd()
-            try:
-                os.chdir(directory)
-                rc = subprocess.call([self.__get_quanty_command__(), os.path.basename(self.quanty_file)])
-                if rc:
-                    raise RuntimeError(f'Quanty {mode} failed for oxy={oxy}: exit {rc}')
-            finally:
-                os.chdir(previous)
+            rc = subprocess.call([quanty_command, os.path.basename(os.fspath(self.quanty_file))], cwd=directory)
+            if rc:
+                raise RuntimeError(f'Quanty {mode} failed for oxy={oxy}: exit {rc}')
+
+        def calculate(oxy, directory, mode, shift=None):
+            write(directory, oxy, shift)
+            execute(directory, oxy, mode)
+            filename = 'XAS_Calc.dat' if mode == 'XAS' else 'RIXS_Calc.dat'
+            return np.atleast_2d(np.loadtxt(os.path.join(directory, filename)))
+
+        quanty_command = shutil.which(self.__get_quanty_command__())
+        if quanty_command is None:
+            raise FileNotFoundError('Quanty executable not found: ' + self.__get_quanty_command__())
+        workers = min(len(states), max(1, int(self.max_oxy_workers or len(states))))
         try:
-            spectra = []
             for oxy in states:
                 directory = tempfile.mkdtemp(prefix='quantylf_oxy_', dir=root)
                 workdirs.append(directory)
-                shutil.copy2(os.path.abspath(self.quanty_file), os.path.join(directory, os.path.basename(self.quanty_file)))
-                write(directory, oxy)
-                execute(directory, oxy, 'XAS')
-                spec = np.atleast_2d(np.loadtxt(os.path.join(directory, 'XAS_Calc.dat')))
-                spectra.append(spec)
+                shutil.copy2(os.path.abspath(os.fspath(self.quanty_file)),
+                             os.path.join(directory, os.path.basename(os.fspath(self.quanty_file))))
+                for extra in self.quanty_extra_files:
+                    source = os.path.abspath(os.fspath(extra))
+                    target = os.path.join(directory, os.path.basename(source))
+                    if os.path.isdir(source):
+                        shutil.copytree(source, target, dirs_exist_ok=True)
+                    else:
+                        shutil.copy2(source, target)
+            # All state calculations use the same current Powell parameters.
+            with ThreadPoolExecutor(max_workers=workers) as executor:
+                futures = [executor.submit(calculate, oxy, directory, 'XAS')
+                           for oxy, directory in zip(states, workdirs)]
+                spectra = [future.result() for future in futures]
+            for oxy, spec in zip(states, spectra):
                 np.savetxt(os.path.join(root, f'XAS_Calc_{key(oxy)}.dat'), spec)
             grid = spectra[0][:, 0]
             if any(a.shape != spectra[0].shape or not np.allclose(a[:,0], grid, rtol=0, atol=1e-8) for a in spectra[1:]):
@@ -562,12 +580,11 @@ class QuantyLF:
             rb = None
             rixs_error = None
             if type == 'RIXS':
-                rixs = []
-                for oxy, directory in zip(states, workdirs):
-                    write(directory, oxy, shift)
-                    execute(directory, oxy, 'RIXS')
-                    spec = np.atleast_2d(np.loadtxt(os.path.join(directory, 'RIXS_Calc.dat')))
-                    rixs.append(spec)
+                with ThreadPoolExecutor(max_workers=workers) as executor:
+                    futures = [executor.submit(calculate, oxy, directory, 'RIXS', shift)
+                               for oxy, directory in zip(states, workdirs)]
+                    rixs = [future.result() for future in futures]
+                for oxy, spec in zip(states, rixs):
                     np.savetxt(os.path.join(root, f'RIXS_Calc_{key(oxy)}.dat'), spec)
                 rg = rixs[0][:,0]
                 if any(a.shape != rixs[0].shape or not np.allclose(a[:,0],rg,rtol=0,atol=1e-8) for a in rixs[1:]):

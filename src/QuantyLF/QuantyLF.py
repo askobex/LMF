@@ -15,7 +15,10 @@ import platform
 from .cases.utils.slater_integrals import get_slater_integrals
 
 from multiprocessing import Process
+from concurrent.futures import ProcessPoolExecutor, as_completed
 import pickle
+import tempfile
+import os
 
 import matplotlib.pyplot as plt
 
@@ -31,8 +34,13 @@ class QuantyLF:
         self.par_list = []
         self.par_file = 'ParVals.txt'
         self.file_par_dict = {}
+        
+        # Multi-oxidation-state support
+        self.oxidation_states = []  # List of (oxy_value, weight) tuples
+        self.num_oxy_states = 1     # Number of oxidation states
+        self.use_multi_oxy = False  # Flag for multi-oxy mode
+        
         self.__read_par_file__()
-        self.fixed_energy_shift = None
 
     def __read_par_file__(self):
         # check if the file exists
@@ -43,7 +51,8 @@ class QuantyLF:
             lines = f.readlines()
             for line in lines:
                 line = line.split(maxsplit=1)
-                self.file_par_dict[line[0]] = line[1].strip()
+                if len(line) >= 2 and not line[0].startswith('#'):
+                    self.file_par_dict[line[0]] = line[1].strip()
 
     '''
     Search through all parameters for alls matches for given name.
@@ -124,14 +133,66 @@ class QuantyLF:
                 atanerr[i] = np.arctan2(calcSpecNew[i]-calcSpecNew[i-1],expSpec[i,0]-expSpec[i-1,0]) - np.arctan2(expSpec[i,1]-expSpec[i-1,1],expSpec[i,0]-expSpec[i-1,0])        
         return atanerr
 
-    
+    def convert_broadening(self, parNames, parVals):
+
+        newNames = []
+        newVals = []
+
+        broadening = {}
+
+        for name, value in zip(parNames, parVals):
+
+            if "_Broad_center_" in name:
+
+                prefix, idx = name.split("_Broad_center_")
+
+                key = (prefix, int(idx))
+
+                broadening.setdefault(key, {})["center"] = value
+
+            elif "_Broad_width_" in name:
+
+                prefix, idx = name.split("_Broad_width_")
+
+                key = (prefix, int(idx))
+
+                broadening.setdefault(key, {})["width"] = value
+
+            else:
+                newNames.append(name)
+                newVals.append(value)
+
+        for (prefix, idx), values in sorted(broadening.items()):
+
+            if "center" not in values or "width" not in values:
+                raise ValueError(
+                    f"Incomplete broadening parameters: {prefix}, {idx}"
+                )
+
+            newNames.append(prefix + "_Broad")
+
+            newVals.append(
+                f"{values['center']} {values['width']}"
+            )
+
+        return newNames, newVals
+   
     #A function which runs a Quanty calculation for a given set of parameters,
     #then compares the resulting spectrum against an experimental spectrum
     #read from file, and returns the difference between the spectra
-    def __quanty_res__(self, pars,allPars,type):
+    def __quanty_res__(self, pars, allPars, type):
+        
+        # Route to appropriate path based on mode
+        if self.use_multi_oxy:
+            return self.__quanty_res_multi_oxy__(pars, allPars, type)
+        else:
+            return self.__quanty_res_single_oxy__(pars, allPars, type)
+
+    
+    def __quanty_res_single_oxy__(self, pars, allPars, type):
 
         global lsiter
-        
+        #parNames, parVals = self.convert_broadening(parNames,parVals)
         #create a list of the names of the pars being fitted and the other pars which are not
         parNames = [x[0] for x in allPars if x[4] <= 0]
         parVals = [x[1] for x in allPars if x[4] <= 0]
@@ -139,7 +200,8 @@ class QuantyLF:
         for k,v in pars.items():
             parNames.append(v.name)
             parVals.append(v.value)
-
+        parNames, parVals = self.convert_broadening(parNames,parVals)
+        
         #Write the current parameters to file, so Quanty can read
         #them and do the calculation. Note for this part we make
         #sure not to write any RIXS energy parameters, because the
@@ -182,10 +244,6 @@ class QuantyLF:
         amp = np.array([1])
         lowlim = np.array([-1e5,0])
         highlim = np.array([1e5,np.inf])
-        if self.fixed_energy_shift is not None:
-            lowlim[0] = self.fixed_energy_shift - 0.0001
-            highlim[0] = self.fixed_energy_shift + 0.0001
-            dE[0] = self.fixed_energy_shift
         
         #perform a non-linear least squares fit of the energy shift and amplitude of the 
         #calculated XAS, in order to compare it to experiment
@@ -297,41 +355,289 @@ class QuantyLF:
         print("Chi2: ",np.dot(diff,diff))
         sys.stdout.flush()
         
-        return  diff #should be able to return something like res.error? 
+        return  diff #should be able to return something like res.error?
 
-    
-    def __fit_pars__(self,type):
+    def _run_single_oxidation_state(self, idx, oxy_val, parNames, parVals, type, use_rixs):
+        """
+        Run Quanty calculation for a single oxidation state.
+        This method is designed to run in parallel using ProcessPoolExecutor.
+        
+        Parameters
+        ----------
+        idx : int
+            Index of this oxidation state
+        oxy_val : float
+            Oxidation state value
+        parNames : list
+            Parameter names
+        parVals : list
+            Parameter values
+        type : str
+            "XAS" or "RIXS"
+        use_rixs : bool
+            Whether to process RIXS
+        
+        Returns
+        -------
+        dict
+            Dictionary containing results for this oxidation state
+        """
+        import os
+        import tempfile
+        
+        # Create temporary directory for this process
+        temp_dir = tempfile.mkdtemp(prefix=f"quantylf_oxy{int(oxy_val)}_")
+        orig_dir = os.getcwd()
+        
+        try:
+            # Save current working directory and create unique temp area
+            os.chdir(temp_dir)
+            
+            # Copy quanty file to temp directory
+            import shutil
+            quanty_src = os.path.join(orig_dir, self.quanty_file)
+            quanty_dst = os.path.join(temp_dir, self.quanty_file)
+            if os.path.exists(quanty_src):
+                shutil.copy(quanty_src, quanty_dst)
+            
+            # Write parameter file with oxy value
+            par_file = f"ParVals_oxy{int(oxy_val)}.txt"
+            with open(par_file, "w") as f:
+                for i, name in enumerate(parNames):
+                    if name != "RIXS" and not name.startswith('OxyWeight_'):
+                        f.write(f"{name} {parVals[i]}\n")
+                f.write("XAS 0\n")
+            
+            # Run Quanty
+            result = subprocess.call([self.__get_quanty_command__(), self.quanty_file])
+            if result != 0:
+                print(f"WARNING: Quanty failed for oxy={oxy_val}")
+            
+            # Load results
+            results_dict = {
+                'idx': idx,
+                'oxy_val': oxy_val,
+                'xas_calc': None,
+                'rixs_calc': None,
+                'error': None,
+                'temp_dir': temp_dir
+            }
+            
+            try:
+                results_dict['xas_calc'] = np.loadtxt(os.path.join(temp_dir, "XAS_Calc.dat"))
+            except Exception as e:
+                results_dict['error'] = f"Failed to load XAS for oxy={oxy_val}: {e}"
+                return results_dict
+            
+            # Load RIXS if needed
+            if use_rixs:
+                try:
+                    results_dict['rixs_calc'] = np.loadtxt(os.path.join(temp_dir, "RIXS_Calc.dat"))
+                except Exception as e:
+                    results_dict['error'] = f"Failed to load RIXS for oxy={oxy_val}: {e}"
+            
+            return results_dict
+        
+        except Exception as e:
+            return {
+                'idx': idx,
+                'oxy_val': oxy_val,
+                'error': str(e),
+                'temp_dir': temp_dir,
+                'xas_calc': None,
+                'rixs_calc': None
+            }
+        
+        finally:
+            os.chdir(orig_dir)
+
+    def __quanty_res_multi_oxy__(self, pars, allPars, type):
+        """One Powell trial: state XAS -> XAS weights -> optional state RIXS."""
+        import shutil
+        from scipy.optimize import minimize, minimize_scalar
+        root = os.getcwd()
+        states = [oxy for oxy, _ in self.oxidation_states]
+        if not states:
+            raise ValueError('No oxidation states configured')
+        def key(oxy):
+            return str(int(oxy)) if float(oxy).is_integer() else str(oxy)
+        raw = [(p[0], p[1]) for p in allPars if p[4] <= 0]
+        raw += [(v.name, v.value) for v in pars.values() if not v.name.startswith('OxyWeight_')]
+        # Powell parameters are the only source of current Hamiltonian values.
+        def quanty_lines(oxy, shift=None):
+            entries = []
+            centers = {}
+            widths = {}
+            for name, value in raw:
+                if name in ('oxy', 'XAS') or name.startswith('oxy_'):
+                    continue
+                if name == 'RIXS':
+                    if shift is not None:
+                        entries.append((name, float(value) - shift))
+                    continue
+                for suffix, dest in (('_Broad_center_', centers), ('_Broad_width_', widths)):
+                    if suffix in name:
+                        typ, idx = name.split(suffix, 1)
+                        dest[(typ, int(idx))] = float(value)
+                        break
+                else:
+                    entries.append((name, value))
+            for k in sorted(set(centers) | set(widths)):
+                if k not in centers or k not in widths:
+                    raise ValueError('Incomplete Lorentzian broadening pair: ' + str(k))
+                entries.append((k[0] + '_Broad', f'{centers[k]} {widths[k]}'))
+            entries.append(('oxy', oxy))
+            if shift is None:
+                entries.append(('XAS', 0))
+            return entries
+        workdirs = []
+        def write(directory, oxy, shift=None):
+            with open(os.path.join(directory, 'ParVals.txt'), 'w') as f:
+                for name, value in quanty_lines(oxy, shift):
+                    f.write(f'{name} {value}\n')
+        def execute(directory, oxy, mode):
+            print(f'\n{"="*65}\nQuanty {mode} calculation | oxidation state {oxy}\n{"="*65}', flush=True)
+            previous = os.getcwd()
+            try:
+                os.chdir(directory)
+                rc = subprocess.call([self.__get_quanty_command__(), os.path.basename(self.quanty_file)])
+                if rc:
+                    raise RuntimeError(f'Quanty {mode} failed for oxy={oxy}: exit {rc}')
+            finally:
+                os.chdir(previous)
+        try:
+            spectra = []
+            for oxy in states:
+                directory = tempfile.mkdtemp(prefix='quantylf_oxy_', dir=root)
+                workdirs.append(directory)
+                shutil.copy2(os.path.abspath(self.quanty_file), os.path.join(directory, os.path.basename(self.quanty_file)))
+                write(directory, oxy)
+                execute(directory, oxy, 'XAS')
+                spec = np.atleast_2d(np.loadtxt(os.path.join(directory, 'XAS_Calc.dat')))
+                spectra.append(spec)
+                np.savetxt(os.path.join(root, f'XAS_Calc_{key(oxy)}.dat'), spec)
+            grid = spectra[0][:, 0]
+            if any(a.shape != spectra[0].shape or not np.allclose(a[:,0], grid, rtol=0, atol=1e-8) for a in spectra[1:]):
+                raise ValueError('Oxidation-state XAS energy grids must match')
+            intensities = np.column_stack([s[:,1] for s in spectra])
+            exp = self.expXAS
+            fn = self.__e_shift_res_edge_jump__ if self.edge_jump_interp is not None else self.__e_shift_res__
+            def fit_xas(weights):
+                blended = np.column_stack((grid, intensities @ weights))
+                guess = exp[np.argmax(exp[:,1]),0] - grid[np.argmax(blended[:,1])]
+                fit = least_squares(fn, [guess, 1.], bounds=([-1e5,0],[1e5,np.inf]),
+                                    max_nfev=200, args=(blended,exp))
+                return np.dot(fit.fun, fit.fun), fit, blended
+            initial = np.array([float(self.file_par_dict.get('oxy_'+key(o), w if w is not None else 1.))
+                                for o,w in self.oxidation_states], dtype=float)
+            initial = np.maximum(initial, 0)
+            initial = initial/initial.sum() if initial.sum() else np.ones(len(states))/len(states)
+            if len(states) == 1:
+                weights = np.ones(1)
+            elif len(states) == 2:
+                solution = minimize_scalar(lambda x: fit_xas(np.array([x,1-x]))[0],
+                                           bounds=(0,1), method='bounded')
+                candidates = [0., 1., float(initial[0]), float(solution.x)]
+                x = min(candidates, key=lambda x: fit_xas(np.array([x,1-x]))[0])
+                weights = np.array([x,1-x])
+            else:
+                def expand(x):
+                    return np.append(x, 1-np.sum(x))
+                solution = minimize(lambda x: fit_xas(expand(x))[0], initial[:-1],
+                                    method='SLSQP', bounds=[(0,1)]*(len(states)-1),
+                                    constraints=[{'type':'ineq','fun':lambda x:1-np.sum(x)}])
+                candidates = [initial] + list(np.eye(len(states)))
+                if solution.success and min(expand(solution.x)) >= -1e-9:
+                    candidates.append(np.maximum(expand(solution.x),0))
+                weights = min(candidates, key=lambda w: fit_xas(w)[0])
+                weights = weights/weights.sum()
+            chi_xas, fit, blended = fit_xas(weights)
+            shift, amp = fit.x
+            fitted = blended.copy()
+            fitted[:,0] += shift
+            fitted[:,1] *= amp
+            if self.edge_jump_interp is not None:
+                fitted[:,1] = self.__add_edge_jump__(fitted[:,0], fitted[:,1])
+            diff_xas = fit.fun/len(exp)
+            rb = None
+            rixs_error = None
+            if type == 'RIXS':
+                rixs = []
+                for oxy, directory in zip(states, workdirs):
+                    write(directory, oxy, shift)
+                    execute(directory, oxy, 'RIXS')
+                    spec = np.atleast_2d(np.loadtxt(os.path.join(directory, 'RIXS_Calc.dat')))
+                    rixs.append(spec)
+                    np.savetxt(os.path.join(root, f'RIXS_Calc_{key(oxy)}.dat'), spec)
+                rg = rixs[0][:,0]
+                if any(a.shape != rixs[0].shape or not np.allclose(a[:,0],rg,rtol=0,atol=1e-8) for a in rixs[1:]):
+                    raise ValueError('Oxidation-state RIXS energy grids must match')
+                rb = rixs[0].copy()
+                rb[:,1:] = sum(w*s[:,1:] for w,s in zip(weights,rixs))
+                calc = np.column_stack([np.interp(self.expRIXS[:,0], rg, rb[:,j]) for j in range(1,rb.shape[1])])
+                exp_rixs = self.expRIXS[:,1:]
+                if calc.shape != exp_rixs.shape:
+                    raise ValueError('Experimental and calculated RIXS column counts differ')
+                scale, _ = nnls(calc.reshape(-1,1), exp_rixs.reshape(-1))
+                rb[:,1:] *= scale[0]
+                residual = (calc*scale[0] - exp_rixs)/len(self.expRIXS)
+                rixs_error = float(np.dot(residual.ravel(),residual.ravel())/residual.shape[1])
+                if self._initial_errors is None:
+                    self._initial_errors = (max(float(np.dot(diff_xas,diff_xas)),1e-30),max(rixs_error,1e-30))
+                objective = .5*float(np.dot(diff_xas,diff_xas))/self._initial_errors[0] + .5*rixs_error/self._initial_errors[1]
+            else:
+                objective = float(chi_xas)
+            # Save current trial and all associated output spectra together.
+            self._evaluation_count += 1
+            destination = os.path.abspath(os.path.join(root,self.par_file))
+            tmp = destination + '.tmp'
+            with open(tmp,'w') as f:
+                for name,value in raw:
+                    if name not in ('oxy','XAS') and not name.startswith('oxy_'):
+                        f.write(f'{name} {value}\n')
+                f.write('XAS 0\n')
+                for oxy, weight in zip(states, weights):
+                    f.write(f'oxy_{key(oxy)} {weight:.16g}\n')
+                f.flush()
+                os.fsync(f.fileno())
+            os.replace(tmp,destination)
+            np.savetxt(os.path.join(root,'XAS_Blended.dat'),fitted)
+            if type == 'RIXS':
+                np.savetxt(os.path.join(root,'RIXS_Blended.dat'),rb)
+                np.savetxt(os.path.join(root,'RIXS_Fit.dat'),rb)
+                np.savetxt(os.path.join(root,'RIXS_Exp_Trimmed.dat'),self.expRIXS)
+            print('Diff XAS',float(np.dot(diff_xas,diff_xas)),flush=True)
+            if type == 'RIXS':
+                print('Diff RIXS',rixs_error,flush=True)
+                print('Diff weighted',objective,flush=True)
+            print('=====================',flush=True)
+            for name,value in raw:
+                print(name,value,flush=True)
+            for oxy,weight in zip(states,weights):
+                print('oxy_'+key(oxy),weight,flush=True)
+            print('=====================',flush=True)
+            print('Chi2:',objective,flush=True)
+            print('Completed Powell evaluation:',self._evaluation_count,flush=True)
+            print('ParVals.txt updated:',destination,flush=True)
+            return objective if type == 'RIXS' else fit.fun
+        finally:
+            for directory in workdirs:
+                shutil.rmtree(directory,ignore_errors=True)
+
+    def __fit_pars__(self, type):
         params = lmfit.Parameters()
-        for i in self.par_list:
-            if i[4] == 1:
-                params.add(i[0],value=i[1],min=i[2],max=i[3])
-
-    #QuantyRes(pars,type)
+        for p in self.par_list:
+            if p[4] == 1 and not p[0].startswith('OxyWeight_'):
+                params.add(p[0], value=p[1], min=p[2], max=p[3])
         global lsiter
         lsiter = 1
+        self._evaluation_count = 0
+        self._initial_errors = None
+        minimizer = lmfit.Minimizer(self.__quanty_res__, params, fcn_args=(self.par_list, type))
+        result = minimizer.minimize(method='powell', params=params, options={'xtol':1e-12})
+        print('Final values:', result.params, flush=True)
+        return result
 
-        minimizer = lmfit.Minimizer(self.__quanty_res__,params,fcn_args=(self.par_list,type))
-        res = minimizer.minimize(method='powell',params=params,options={'xtol': 1e-12})
-
-        print("Final values: ")
-        print(res.params)
-
-
-
-    """
-    Configure the edge jump for the XAS calculation. The edge jump is modelled as a arctan function.
-
-    Parameters
-    ----------
-    edge_jumps: list of 3-element lists
-        List of edge jumps. Each element in the list is a list of 3 elements: [position, jump, slope]
-    x_range: list of floats
-        The range of x values to model the edge jump over
-    y_offset: float, optional
-        The y offset of the edge jump
-    display: bool, optional
-        If True, the edge jump will be displayed along with the experimental XASs
-    """
     def config_edge_jump(self, edge_jumps, x_range, y_offset=0, display=False):
         x_range = np.linspace(x_range[0], x_range[1], math.ceil((max(x_range)-min(x_range))/0.1))
         edge_jump_y = [y_offset] * len(x_range)
@@ -365,6 +671,131 @@ class QuantyLF:
                 available_cases.append(file.stem)
 
         return available_cases
+
+    
+    """
+    Add an oxidation state for multi-state blending.
+    
+    Parameters
+    ----------
+    oxy : float or int
+        Oxidation state value (e.g., 2, 3, 4)
+    weight : float, optional
+        Relative weight/population of this oxidation state.
+        If None, will be fitted as a parameter named 'OxyWeight_{oxy}'
+        If provided, weight is fixed during fitting
+    """
+    def add_oxidation_state(self, oxy, weight=None):
+        if oxy in [o for o, _ in self.oxidation_states]:
+            raise ValueError('Duplicate oxidation state')
+        if weight is not None and not 0 <= float(weight) <= 1:
+            raise ValueError('Initial weight must be between 0 and 1')
+        self.oxidation_states.append((oxy, weight))
+        self.num_oxy_states = len(self.oxidation_states)
+        self.use_multi_oxy = True
+
+    def reset_oxidation_states(self):
+        # Remove any OxyWeight parameters from par_list
+        self.par_list = [p for p in self.par_list if not p[0].startswith('OxyWeight_')]
+        
+        self.oxidation_states = []
+        self.use_multi_oxy = False
+        self.num_oxy_states = 1
+        print("Reset to single oxidation state mode")
+
+    """
+    Get list of configured oxidation states.
+    
+    Returns
+    -------
+    list
+        List of (oxy_value, weight) tuples
+    """
+    def get_oxidation_states(self):
+        return self.oxidation_states
+
+    """
+    Blend multiple spectra with specified weights.
+    
+    Parameters
+    ----------
+    spectra_list : list of np.ndarray
+        List of spectra to blend (same energy grid assumed)
+    weights : list of float, optional
+        Weights for each spectrum. If None, equal weighting.
+        Will be normalized to sum to 1.
+    
+    Returns
+    -------
+    np.ndarray
+        Weighted average of input spectra
+    """
+    def _blend_spectra(self, spectra_list, weights=None):
+        if len(spectra_list) == 0:
+            raise ValueError("No spectra to blend")
+        
+        if len(spectra_list) == 1:
+            return spectra_list[0].copy()
+        
+        # Default to equal weights
+        if weights is None:
+            weights = [1.0] * len(spectra_list)
+        
+        # Ensure weights are numpy array
+        weights = np.array(weights, dtype=float)
+        
+        # Normalize weights to sum to 1
+        weights_sum = np.sum(weights)
+        if weights_sum <= 0:
+            raise ValueError(f"Sum of weights must be positive, got {weights_sum}")
+        weights = weights / weights_sum
+        
+        # Blend: element-wise weighted average
+        blended = np.zeros_like(spectra_list[0], dtype=float)
+        for spec, weight in zip(spectra_list, weights):
+            if spec.shape != blended.shape:
+                raise ValueError(f"Spectrum shape mismatch: {spec.shape} vs {blended.shape}")
+            blended += spec * weight
+        
+        return blended
+
+    """
+    Extract oxidation state weights from parameter dictionary.
+    If any weight parameters are being fitted, retrieve their current values.
+    
+    Parameters
+    ----------
+    pars : lmfit.Parameters
+        Current parameter set from optimizer
+    
+    Returns
+    -------
+    list
+        Weights for each oxidation state (normalized to sum to 1)
+    """
+    def _get_oxidation_state_weights(self, pars):
+        weights = []
+        
+        for oxy_val, static_weight in self.oxidation_states:
+            if static_weight is not None:
+                # Static weight provided
+                weights.append(static_weight)
+            else:
+                # Weight is being fitted
+                weight_name = f"OxyWeight_{int(oxy_val)}"
+                if weight_name in pars:
+                    weights.append(pars[weight_name].value)
+                else:
+                    # Fallback to equal weighting (should not happen)
+                    weights.append(1.0 / self.num_oxy_states)
+        
+        # Normalize to sum to 1
+        total = sum(weights)
+        if total <= 0:
+            raise ValueError(f"Sum of weights must be positive, got {total}")
+        weights = [w / total for w in weights]
+        
+        return weights
     
 
     """
@@ -428,8 +859,6 @@ class QuantyLF:
     def add_par(self, name, init_val, interv = None, from_file = True):
         if interv and (interv[1] - interv[0]) < 0:
             raise ValueError("Upper bound of parameter should be greater than lower bound")
-        if interv and (init_val < interv[0] or init_val > interv[1]):
-            raise ValueError("Initial value of parameter should be within the bounds")
 
         low = 0
         high = 0
@@ -441,6 +870,11 @@ class QuantyLF:
         else:
             if name in self.file_par_dict.keys():
                 init_val = self.file_par_dict[name] if from_file else init_val
+        
+        # Validate bounds AFTER determining the actual value to use
+        if interv and (init_val < interv[0] or init_val > interv[1]):
+            raise ValueError(f"Initial value {init_val} of parameter '{name}' should be within the bounds [{interv[0]}, {interv[1]}]")
+        
         self.par_list.append([name, init_val, low, high, 1 if interv else 0])
 
 
@@ -457,22 +891,30 @@ class QuantyLF:
         Guassian broadening parameter
     """
     def add_broadening(self, type, lorenzians, gamma=0):
-        self.add_par(type + "_Gamma", gamma)
-        for lorenzian in lorenzians:
-            val = f'{lorenzian[0]} {lorenzian[1]}'
-            self.add_par(type + "_Broad", val, from_file=False)
-
-
-    def set_fixed_energy_shift(self, shift):
-        """
-        Set a fixed energy shift for the XAS calculation. This is useful for cases where the energy shift is known and should not be fitted.
-
-        Parameters
-        ----------
-        shift: float
-            The fixed energy shift to be applied to the XAS calculation
-        """
-        self.fixed_energy_shift = shift
+        # Validate and add Gamma (Gaussian broadening)
+        if gamma < 0:
+            raise ValueError(f"Gamma must be non-negative, got {gamma}")
+        
+        self.add_par(type + "_Gamma", gamma, interv=[0, 10], from_file=False)
+        
+        # Add Lorentzian broadenings with UNIQUE names
+        for idx, (center, width) in enumerate(lorenzians):
+            # Validate width (must be positive)
+            if width <= 0:
+                raise ValueError(f"Lorentzian width must be positive, got {width}")
+            
+            # Center can be any value (negative, zero, or positive)
+            # It's the position on the energy axis
+            
+            # Create unique parameter names for each lorentzian
+            center_name = f"{type}_Broad_center_{idx}"
+            width_name = f"{type}_Broad_width_{idx}"
+            
+            # Add as separate parameters
+            # Center: allow wide range on energy axis (-100 to 100 eV typical)
+            self.add_par(center_name, center, interv=[-100, 100], from_file=False)
+            # Width: positive, reasonable range
+            self.add_par(width_name, width, interv=[0.001, 20], from_file=False)
 
     """
     Fit the parameters of the model to the experimental data
@@ -482,29 +924,8 @@ class QuantyLF:
     mode: str
         "XAS" or "RIXS". If "XAS", only the XAS data is fitted. If "RIXS", both XAS and RIXS data is fitted
     """
-    def fit(self, mode):        
-        self.__fit_pars__(mode)
-
-    def calc_spectra(self, mode):
-        """
-        Calculate the spectra for the given type (XAS or RIXS)
-
-        Parameters
-        ----------
-        mode: str
-            "XAS" or "RIXS". If "XAS", only the XAS data is calculated. If "RIXS", both XAS and RIXS data is calculated
-        """
-        # workaround
-        params = lmfit.Parameters()
-        for i in self.par_list:
-            if i[4] == 1:
-                params.add(i[0],value=i[1],min=i[2],max=i[3])
-
-                
-        global lsiter
-        lsiter = 1
-
-        self.__quanty_res__(params, self.par_list, mode)
+    def fit(self, type):        
+        self.__fit_pars__(type)
 
     """
     Load the experimental XAS data from a file (no header, two columns: energy, intensity)
@@ -585,6 +1006,8 @@ class QuantyLF:
     """
     def set_par_file(self, par_file):
         self.par_file = par_file
+        self.file_par_dict = {}
+        self.__read_par_file__()
 
 
 
@@ -616,12 +1039,6 @@ class QuantyLF:
                 case 'tenDqF':
                     tenDq = self.__get_pars__('tenDq', required=True)[0]
                     export_par_list.append([name, float(val) * float(tenDq)])
-                case 'DsF':
-                    Ds = self.__get_pars__('Ds', required=True)[0]
-                    export_par_list.append([name, float(val) * float(Ds)])
-                case 'DtF':
-                    Dt = self.__get_pars__('Dt', required=True)[0]
-                    export_par_list.append([name, float(val) * float(Dt)])
                 case 'zeta_2p':
                     export_par_list.append([name, float(val) * float(zeta_2p)])
                 case 'zeta_3d':

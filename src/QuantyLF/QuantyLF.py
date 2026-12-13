@@ -910,30 +910,20 @@ class QuantyLF:
         Guassian broadening parameter
     """
     def add_broadening(self, type, lorenzians, gamma=0):
-        # Validate and add Gamma (Gaussian broadening)
         if gamma < 0:
             raise ValueError(f"Gamma must be non-negative, got {gamma}")
-        
-        self.add_par(type + "_Gamma", gamma, interv=[0, 10], from_file=False)
-        
-        # Add Lorentzian broadenings with UNIQUE names
+        # Fixed Gaussian broadening
+        self.add_par(type + "_Gamma",gamma,from_file=False)
+        # Fixed Lorentzian broadening
         for idx, (center, width) in enumerate(lorenzians):
-            # Validate width (must be positive)
             if width <= 0:
                 raise ValueError(f"Lorentzian width must be positive, got {width}")
-            
-            # Center can be any value (negative, zero, or positive)
-            # It's the position on the energy axis
-            
-            # Create unique parameter names for each lorentzian
             center_name = f"{type}_Broad_center_{idx}"
             width_name = f"{type}_Broad_width_{idx}"
-            
-            # Add as separate parameters
-            # Center: allow wide range on energy axis (-100 to 100 eV typical)
-            self.add_par(center_name, center, interv=[-100, 100], from_file=False)
-            # Width: positive, reasonable range
-            self.add_par(width_name, width, interv=[0.001, 20], from_file=False)
+            # Fixed Lorentzian center
+            self.add_par(center_name,center,from_file=False)
+            # Fixed Lorentzian width
+            self.add_par(width_name,width,from_file=False)
 
     """
     Fit the parameters of the model to the experimental data

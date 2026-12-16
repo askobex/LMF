@@ -423,7 +423,7 @@ XASHamiltonian = XF0dd * OppF0_3d + XF2dd * OppF2_3d + XF4dd * OppF4_3d + tenDqF
 -- we now can create the lowest Npsi eigenstates:
 -- the calculation to the lowest 3 eigenstates.
 -- Increase Npsi until the Boltzmann tail and XMCD converge.
-Npsi = 10;
+Npsi = 3;
 for i = 1, #pars do
     if pars[i].name == "Npsi" then Npsi = math.floor(pars[i].val) end
 end

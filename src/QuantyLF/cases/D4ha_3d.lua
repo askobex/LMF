@@ -322,16 +322,17 @@ TXASrdag = ConjugateTranspose(TXASr);
 -- Setup parameters
 Udd = 0
 Upd = 0
+Upd_Udd = 0
 tenDqL = 0
 Delta = 0
 
--- overwrite init variables with ParVals values
+-- Read parameters from ParVals.txt
 for i = 1, #pars do
     if (pars[i].name == "Udd") then
         Udd = pars[i].val
     end
     if (pars[i].name == "Upd_Udd") then
-        Upd = Udd + pars[i].val
+        Upd_Udd = pars[i].val
     end
     if (pars[i].name == "tenDqL") then
         tenDqL = pars[i].val
@@ -340,6 +341,9 @@ for i = 1, #pars do
         Delta = pars[i].val
     end
 end
+
+-- Calculate Upd after reading all parameters
+Upd = Udd + Upd_Udd
 
 Fdd = 0.8
 Fpd = 0.8
@@ -409,7 +413,7 @@ Hamiltonian = HExchange + F0dd * OppF0_3d + F2dd * OppF2_3d + F4dd * OppF4_3d + 
                   Veg * OppVeg + Vb1g * OppVb1g + Va1g * OppVa1g + Vb2g * OppVb2g + ed * OppN_3d + eL * OppN_Ld + eL * OppN_Ld2;
 
 XASHamiltonian = XF0dd * OppF0_3d + XF2dd * OppF2_3d + XF4dd * OppF4_3d + tenDqF * OpptenDq_3d + DsF * OppDs + DtF *
-                     OppDt + zeta_3d * Oppldots_3d + Bz * (2 * OppSz_3d + OppLz_3d) + Hz * OppSz_3d + tenDqL *
+                     OppDt + Xzeta_3d * Oppldots_3d + Bz * (2 * OppSz_3d + OppLz_3d) + Hz * OppSz_3d + tenDqL *
                      OpptenDq_Ld + VegF * OppVeg + Vb1gF * OppVb1g + Va1gF * OppVa1g + Vb2gF * OppVb2g + edfinal *
                      OppN_3d + eLfinal * OppN_Ld + eLfinal * OppN_Ld2 + epfinal * OppN_2p + zeta_2p * Oppcldots + F0pd * OppUpdF0 + F2pd *
                      OppUpdF2 + G1pd * OppUpdG1 + G3pd * OppUpdG3;
@@ -536,16 +540,16 @@ if (doRIXS) then
     for i = 1, #RIXSEners do
         RIXSSpectra_zx[i] = CreateResonantSpectra(XASHamiltonian, Hamiltonian, TXASz, TXASxdag, psiList[1],
             {{"Emin1", RIXSEners[i]}, {"Emax1", RIXSEners[i]}, {"NE1", 1}, {"Gamma1", Gamma1}, {"Emin2", -2},
-             {"Emax2", 20}, {"NE2", 2000}, {"Gamma2", 0.01}, RIXSRestrictions1, RIXSRestrictions2})
+             {"Emax2", 20}, {"NE2", 11001}, {"Gamma2", 0.01}, RIXSRestrictions1, RIXSRestrictions2})
         RIXSSpectra_zy[i] = CreateResonantSpectra(XASHamiltonian, Hamiltonian, TXASz, TXASydag, psiList[1],
             {{"Emin1", RIXSEners[i]}, {"Emax1", RIXSEners[i]}, {"NE1", 1}, {"Gamma1", Gamma1}, {"Emin2", -2},
-             {"Emax2", 20}, {"NE2", 2000}, {"Gamma2", 0.01}, RIXSRestrictions1, RIXSRestrictions2})
+             {"Emax2", 20}, {"NE2", 11001}, {"Gamma2", 0.01}, RIXSRestrictions1, RIXSRestrictions2})
         RIXSSpectra_xz[i] = CreateResonantSpectra(XASHamiltonian, Hamiltonian, TXASx, TXASzdag, psiList[1],
             {{"Emin1", RIXSEners[i]}, {"Emax1", RIXSEners[i]}, {"NE1", 1}, {"Gamma1", Gamma1}, {"Emin2", -2},
-             {"Emax2", 20}, {"NE2", 2000}, {"Gamma2", 0.01}, RIXSRestrictions1, RIXSRestrictions2})
+             {"Emax2", 20}, {"NE2", 11001}, {"Gamma2", 0.01}, RIXSRestrictions1, RIXSRestrictions2})
         RIXSSpectra_xy[i] = CreateResonantSpectra(XASHamiltonian, Hamiltonian, TXASx, TXASydag, psiList[1],
             {{"Emin1", RIXSEners[i]}, {"Emax1", RIXSEners[i]}, {"NE1", 1}, {"Gamma1", Gamma1}, {"Emin2", -2},
-             {"Emax2", 20}, {"NE2", 2000}, {"Gamma2", 0.01}, RIXSRestrictions1, RIXSRestrictions2})
+             {"Emax2", 20}, {"NE2", 11001}, {"Gamma2", 0.01}, RIXSRestrictions1, RIXSRestrictions2})
         RIXSSpectra[i] = 0.25 * (RIXSSpectra_zx[i] + RIXSSpectra_zy[i] + RIXSSpectra_xz[i] + RIXSSpectra_xy[i])
         if #RIXS_Broad > 0 then
             RIXSSpectra[i].Broaden(0, RIXS_Broad)

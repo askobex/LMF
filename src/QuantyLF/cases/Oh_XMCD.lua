@@ -436,8 +436,7 @@ res2p = "111111 0000000000 0000000000"
 -- XASRestrictions = {"restrictions", {NF, NB, {res3d, nd + 1, nd + 2}}}
 -- XASSpectrumOptions[#XASSpectrumOptions + 1] = XASRestrictions
 StartRestrictions = {NF, NB, {res3d, nd, nd}, {res2p, 6, 6}, {resL, 10, 10}}
-psiList = Eigensystem(Hamiltonian, StartRestrictions, Npsi, {{"restrictions", {NF, NB, {res3d, nd + 1, nd + 2}}}})
--- psiList = Eigensystem(Hamiltonian, StartRestrictions, Npsi, {{"restrictions", {NF, NB, {res3d, nd, nd + 1}}}})
+psiList = Eigensystem(Hamiltonian, StartRestrictions, Npsi, {{"restrictions", {NF, NB, {res3d, nd, nd + 1}}}})
 oppList = {Hamiltonian, HExchange, OppSsqr, OppLsqr, OppJsqr, OppSz, OppLz, Oppldots_3d, OppNt2g, OppNeg, OppN_3d,
            OppN_Ld, OppN_2p};
 Egrd=psiList[1] * Hamiltonian * psiList[1]
@@ -617,7 +616,7 @@ if (doXAS) then
         end
     end
 
-    XASRestrictions = {"restrictions", {NF, NB, {res3d, nd + 1, nd + 2}}}
+    -- XASRestrictions = {"restrictions", {NF, NB, {res3d, nd + 1, nd + 2}}}
     -- XASSpectra = CreateSpectra(XASHamiltonian   , Tin, psiList[1],{{"Emin",-10},{"Emax",20},{"NE",2000},{"Gamma",0.1},XASRestrictions});
     -- Reuse the same Boltzmann-averaged spectra as XMCD; do not overwrite them.
     -- The ground-state sector is already restricted in psiList.
@@ -669,8 +668,8 @@ end
 
 if (doRIXS) then
 
-    RIXSRestrictions1 = {"restrictions1", {NF, NB, {res3d, nd + 1, nd + 2, nd + 3}}}
-    RIXSRestrictions2 = {"restrictions2", {NF, NB, {resL, 8, 9, 10}}}
+    RIXSRestrictions1 = {"restrictions1", {NF, NB, {res3d, nd + 1, nd + 2}}}
+    RIXSRestrictions2 = {"restrictions2", {NF, NB, {resL, 9, 10}}}
 
     RIXSSpectra_zx = {};
     RIXSSpectra_zy = {};

@@ -410,9 +410,9 @@ HZeeman = Bx * (2 * OppSx_3d + OppLx_3d) + By * (2 * OppSy_3d + OppLy_3d) + Bz *
 -- Note: Hz is an energy in eV, not the external field in Tesla.
 HExchange = (Hex * HexDir[1] / HexDirNorm) * OppSx + (Hex * HexDir[2] / HexDirNorm) * OppSy +
                 (Hex * HexDir[3] / HexDirNorm) * OppSz
-
+HExtra = Hz * OppSz_3d
 Hamiltonian = HExchange + F0dd * OppF0_3d + F2dd * OppF2_3d + F4dd * OppF4_3d + tenDq * OpptenDq_3d + zeta_3d *
-                  Oppldots_3d + HZeeman + Hz * OppSz_3d + tenDqL * OpptenDq_Ld + Veg * OppVeg +
+                  Oppldots_3d + HZeeman + HExtra + tenDqL * OpptenDq_Ld + Veg * OppVeg +
                   Vt2g * OppVt2g + ed * OppN_3d + eL * OppN_Ld;
 
 XASHamiltonian = XF0dd * OppF0_3d + XF2dd * OppF2_3d + XF4dd * OppF4_3d + tenDqF * OpptenDq_3d + Xzeta_3d * Oppldots_3d +

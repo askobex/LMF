@@ -415,7 +415,7 @@ for i = 1, #pars do
     if pars[i].name == "XASIntrinsicGamma" then XASIntrinsicGamma = pars[i].val end
 end
 assert(XASIntrinsicGamma > 0, "XASIntrinsicGamma must be positive")
-XASGridNE = 2000
+XASGridNE = 3500
 for i = 1, #pars do
     if pars[i].name == "XASGridNE" then XASGridNE = math.floor(pars[i].val) end
 end

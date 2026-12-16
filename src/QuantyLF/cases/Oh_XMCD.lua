@@ -408,24 +408,11 @@ assert(HexDirNorm > 0, "HexDir cannot be zero")
 HZeeman = Bx * (2 * OppSx_3d + OppLx_3d) + By * (2 * OppSy_3d + OppLy_3d) + Bz * (2 * OppSz_3d + OppLz_3d)
 -- Keep the existing additional Hz spin field for backward compatibility.
 -- Note: Hz is an energy in eV, not the external field in Tesla.
-HExtra = Hz * OppSz_3d
--- Shared intrinsic linewidth for XMCD and fitted XAS (eV).
-XASIntrinsicGamma = 0.1
-for i = 1, #pars do
-    if pars[i].name == "XASIntrinsicGamma" then XASIntrinsicGamma = pars[i].val end
-end
-assert(XASIntrinsicGamma > 0, "XASIntrinsicGamma must be positive")
-XASGridNE = 3500
-for i = 1, #pars do
-    if pars[i].name == "XASGridNE" then XASGridNE = math.floor(pars[i].val) end
-end
-assert(XASGridNE >= 2, "XASGridNE must be at least 2")
-XASSpectrumOptions = {{"Emin",-10}, {"Emax",20}, {"NE",XASGridNE}, {"Gamma",XASIntrinsicGamma}}
 HExchange = (Hex * HexDir[1] / HexDirNorm) * OppSx + (Hex * HexDir[2] / HexDirNorm) * OppSy +
                 (Hex * HexDir[3] / HexDirNorm) * OppSz
 
 Hamiltonian = HExchange + F0dd * OppF0_3d + F2dd * OppF2_3d + F4dd * OppF4_3d + tenDq * OpptenDq_3d + zeta_3d *
-                  Oppldots_3d + HZeeman + HExtra + tenDqL * OpptenDq_Ld + Veg * OppVeg +
+                  Oppldots_3d + HZeeman + Hz * OppSz_3d + tenDqL * OpptenDq_Ld + Veg * OppVeg +
                   Vt2g * OppVt2g + ed * OppN_3d + eL * OppN_Ld;
 
 XASHamiltonian = XF0dd * OppF0_3d + XF2dd * OppF2_3d + XF4dd * OppF4_3d + tenDqF * OpptenDq_3d + Xzeta_3d * Oppldots_3d +
@@ -523,19 +510,18 @@ ThermalConverged = false
   Mz  = Mz  - psiList[j] * (2 * OppSz + OppLz) * psiList[j] * math.exp(-(psiList[j] * Hamiltonian * psiList[j] - Egrd)/T)
   MSz = MSz - psiList[j] * (OppSz)             * psiList[j] * math.exp(-(psiList[j] * Hamiltonian * psiList[j] - Egrd)/T)
   MLz = MLz - psiList[j] * (OppLz)             * psiList[j] * math.exp(-(psiList[j] * Hamiltonian * psiList[j] - Egrd)/T)
-  Spectra_x = Spectra_x + CreateSpectra(XASHamiltonian, TXASx, psiList[j], XASSpectrumOptions) * dZ
-  Spectra_z = Spectra_z + CreateSpectra(XASHamiltonian, TXASz, psiList[j], XASSpectrumOptions) * exp(-(psiList[j] * Hamiltonian * psiList[j] - Egrd)/T)
-  Spectra_r = Spectra_r + CreateSpectra(XASHamiltonian, TXASr, psiList[j], XASSpectrumOptions) * exp(-(psiList[j] * Hamiltonian * psiList[j] - Egrd)/T)
-  Spectra_l = Spectra_l + CreateSpectra(XASHamiltonian, TXASl, psiList[j], XASSpectrumOptions) * exp(-(psiList[j] * Hamiltonian * psiList[j] - Egrd)/T)
-  Sigma_X = Sigma_X + CreateSpectra(XASHamiltonian, TXASx, psiList[j],XASSpectrumOptions) * exp(-(psiList[j] * Hamiltonian * psiList[j] - Egrd)/T)
-  Sigma_Y = Sigma_Y + CreateSpectra(XASHamiltonian, TXASy, psiList[j],XASSpectrumOptions) * exp(-(psiList[j] * Hamiltonian * psiList[j] - Egrd)/T)
-  Sigma_Z = Sigma_Z + CreateSpectra(XASHamiltonian, TXASz, psiList[j],XASSpectrumOptions) * exp(-(psiList[j] * Hamiltonian * psiList[j] - Egrd)/T)
-  Sigma_X_p_Y = Sigma_X_p_Y + CreateSpectra(XASHamiltonian, TXASxpy, psiList[j], XASSpectrumOptions) * exp(-(psiList[j] * Hamiltonian * psiList[j] - Egrd)/T)
-  Sigma_Y_p_Z = Sigma_Y_p_Z + CreateSpectra(XASHamiltonian, TXASypz, psiList[j], XASSpectrumOptions) * exp(-(psiList[j] * Hamiltonian * psiList[j] - Egrd)/T)
-  Sigma_Z_p_X = Sigma_Z_p_X + CreateSpectra(XASHamiltonian, TXASzpx, psiList[j], XASSpectrumOptions) * exp(-(psiList[j] * Hamiltonian * psiList[j] - Egrd)/T)
-  Sigma_X_p_IY = Sigma_X_p_IY + CreateSpectra(XASHamiltonian, TXASxpiy, psiList[j], XASSpectrumOptions) * exp(-(psiList[j] * Hamiltonian * psiList[j] - Egrd)/T)
-  Sigma_Y_p_IZ = Sigma_Y_p_IZ + CreateSpectra(XASHamiltonian, TXASypiz, psiList[j], XASSpectrumOptions) * exp(-(psiList[j] * Hamiltonian * psiList[j] - Egrd)/T)
-  Sigma_Z_p_IX = Sigma_Z_p_IX + CreateSpectra(XASHamiltonian, TXASzpix, psiList[j], XASSpectrumOptions) * exp(-(psiList[j] * Hamiltonian * psiList[j] - Egrd)/T)
+  Spectra_z = Spectra_z + CreateSpectra(XASHamiltonian, TXASz, psiList[j], {{"Emin",-10}, {"Emax",20}, {"NE",3500}, {"Gamma",1.0}}) * exp(-(psiList[j] * Hamiltonian * psiList[j] - Egrd)/T)
+  Spectra_r = Spectra_r + CreateSpectra(XASHamiltonian, TXASr, psiList[j], {{"Emin",-10}, {"Emax",20}, {"NE",3500}, {"Gamma",1.0}}) * exp(-(psiList[j] * Hamiltonian * psiList[j] - Egrd)/T)
+  Spectra_l = Spectra_l + CreateSpectra(XASHamiltonian, TXASl, psiList[j], {{"Emin",-10}, {"Emax",20}, {"NE",3500}, {"Gamma",1.0}}) * exp(-(psiList[j] * Hamiltonian * psiList[j] - Egrd)/T)
+  Sigma_X = Sigma_X + CreateSpectra(XASHamiltonian, TXASx, psiList[j],{{"Emin",-10}, {"Emax",20}, {"NE",3500}, {"Gamma",1.0}}) * exp(-(psiList[j] * Hamiltonian * psiList[j] - Egrd)/T)
+  Sigma_Y = Sigma_Y + CreateSpectra(XASHamiltonian, TXASy, psiList[j],{{"Emin",-10}, {"Emax",20}, {"NE",3500}, {"Gamma",1.0}}) * exp(-(psiList[j] * Hamiltonian * psiList[j] - Egrd)/T)
+  Sigma_Z = Sigma_Z + CreateSpectra(XASHamiltonian, TXASz, psiList[j],{{"Emin",-10}, {"Emax",20}, {"NE",3500}, {"Gamma",1.0}}) * exp(-(psiList[j] * Hamiltonian * psiList[j] - Egrd)/T)
+  Sigma_X_p_Y = Sigma_X_p_Y + CreateSpectra(XASHamiltonian, TXASxpy, psiList[j], {{"Emin",-10}, {"Emax",20}, {"NE",3500}, {"Gamma",1.0}}) * exp(-(psiList[j] * Hamiltonian * psiList[j] - Egrd)/T)
+  Sigma_Y_p_Z = Sigma_Y_p_Z + CreateSpectra(XASHamiltonian, TXASypz, psiList[j], {{"Emin",-10}, {"Emax",20}, {"NE",3500}, {"Gamma",1.0}}) * exp(-(psiList[j] * Hamiltonian * psiList[j] - Egrd)/T)
+  Sigma_Z_p_X = Sigma_Z_p_X + CreateSpectra(XASHamiltonian, TXASzpx, psiList[j], {{"Emin",-10}, {"Emax",20}, {"NE",3500}, {"Gamma",1.0}}) * exp(-(psiList[j] * Hamiltonian * psiList[j] - Egrd)/T)
+  Sigma_X_p_IY = Sigma_X_p_IY + CreateSpectra(XASHamiltonian, TXASxpiy, psiList[j], {{"Emin",-10}, {"Emax",20}, {"NE",3500}, {"Gamma",1.0}}) * exp(-(psiList[j] * Hamiltonian * psiList[j] - Egrd)/T)
+  Sigma_Y_p_IZ = Sigma_Y_p_IZ + CreateSpectra(XASHamiltonian, TXASypiz, psiList[j], {{"Emin",-10}, {"Emax",20}, {"NE",3500}, {"Gamma",1.0}}) * exp(-(psiList[j] * Hamiltonian * psiList[j] - Egrd)/T)
+  Sigma_Z_p_IX = Sigma_Z_p_IX + CreateSpectra(XASHamiltonian, TXASzpix, psiList[j], {{"Emin",-10}, {"Emax",20}, {"NE",3500}, {"Gamma",1.0}}) * exp(-(psiList[j] * Hamiltonian * psiList[j] - Egrd)/T)
  end;
 if not ThermalConverged then
     print("WARNING: thermal tail was not shown negligible at Npsi=", Npsi,

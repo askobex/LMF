@@ -618,11 +618,8 @@ if (doXAS) then
         end
     end
 
-    -- XASRestrictions = {"restrictions", {NF, NB, {res3d, nd + 1, nd + 2}}}
-    -- XASSpectra = CreateSpectra(XASHamiltonian   , Tin, psiList[1],{{"Emin",-10},{"Emax",20},{"NE",2000},{"Gamma",0.1},XASRestrictions});
     -- Reuse the same Boltzmann-averaged spectra as XMCD; do not overwrite them.
     -- The ground-state sector is already restricted in psiList.
-    -- XASSpectra = 1 / 3 * (Spectra_z + Spectra_l + Spectra_x)
     XASSpectra = 1 / 2 * (Spectra_x + Spectra_z)
     -- workaround for case where only Gaussian broadening is used ()
     if #XAS_Broad == 0 then

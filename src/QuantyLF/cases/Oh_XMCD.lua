@@ -559,7 +559,7 @@ io.write(string.format("y  %9.5f %9.5f %9.5f\n", Complex.Re(MSy),Complex.Re(MLy)
 io.write(string.format("z  %9.5f %9.5f %9.5f\n", Complex.Re(MSz),Complex.Re(MLz),Complex.Re(Mz)))
 
 --L2,3 x-ray absorption spectra and  magnetic circular dichroism
-Spectra_ave  = (Spectra_z + Spectra_l + Spectra_r)/3
+Spectra_ave  = (Spectra_z + Spectra_l + Spectra_r + Spectra_x)/4
 Spectra_XMCD = (Spectra_r - Spectra_l)
 Spectra_circular = (Spectra_r + Spectra_l)/2
 
@@ -590,6 +590,7 @@ Sigma_32.Print({{"file","Sigma32.dat"}})
 
 print("Printing the XAS spectra")
 Spectra_z.Print({{"file","XASSpecZ.dat"}})
+Spectra_x.Print({{"file","XASSpecX.dat"}})
 Spectra_r.Print({{"file","XASSpecR.dat"}})
 Spectra_l.Print({{"file","XASSpecL.dat"}})
 Spectra_ave.Print({{"file","XASSpecAVER.dat"}})

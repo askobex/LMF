@@ -51,11 +51,6 @@ Bx      = 0.000001
 By      = 0.000001
 Bz      = 0.000001
 
--- Exchange energy [ev]
-Hx      = 0.120
-Hy      = 0.120
-Hz      = 0.120
-
 -- We calculate the resonant energy dependence in the following window.
 Emin1  = -10
 Emax1  =  20
@@ -410,13 +405,13 @@ HZeeman = Bx * (2 * OppSx_3d + OppLx_3d) + By * (2 * OppSy_3d + OppLy_3d) + Bz *
 -- Note: Hz is an energy in eV, not the external field in Tesla.
 HExchange = (Hex * HexDir[1] / HexDirNorm) * OppSx + (Hex * HexDir[2] / HexDirNorm) * OppSy +
                 (Hex * HexDir[3] / HexDirNorm) * OppSz
-HExtra = Hz * OppSz_3d
+
 Hamiltonian = HExchange + F0dd * OppF0_3d + F2dd * OppF2_3d + F4dd * OppF4_3d + tenDq * OpptenDq_3d + zeta_3d *
-                  Oppldots_3d + HZeeman + HExtra + tenDqL * OpptenDq_Ld + Veg * OppVeg +
+                  Oppldots_3d + HZeeman + tenDqL * OpptenDq_Ld + Veg * OppVeg +
                   Vt2g * OppVt2g + ed * OppN_3d + eL * OppN_Ld;
 
 XASHamiltonian = XF0dd * OppF0_3d + XF2dd * OppF2_3d + XF4dd * OppF4_3d + tenDqF * OpptenDq_3d + Xzeta_3d * Oppldots_3d +
-                     HZeeman + HExtra + tenDqL * OpptenDq_Ld + VegF * OppVeg + Vt2gF *
+                     HZeeman + tenDqL * OpptenDq_Ld + VegF * OppVeg + Vt2gF *
                      OppVt2g + edfinal * OppN_3d + eLfinal * OppN_Ld + epfinal * OppN_2p + zeta_2p * Oppcldots + F0pd *
                      OppUpdF0 + F2pd * OppUpdF2 + G1pd * OppUpdG1 + G3pd * OppUpdG3;
 

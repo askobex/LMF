@@ -510,6 +510,7 @@ ThermalConverged = false
   Mz  = Mz  - psiList[j] * (2 * OppSz + OppLz) * psiList[j] * math.exp(-(psiList[j] * Hamiltonian * psiList[j] - Egrd)/T)
   MSz = MSz - psiList[j] * (OppSz)             * psiList[j] * math.exp(-(psiList[j] * Hamiltonian * psiList[j] - Egrd)/T)
   MLz = MLz - psiList[j] * (OppLz)             * psiList[j] * math.exp(-(psiList[j] * Hamiltonian * psiList[j] - Egrd)/T)
+  Spectra_x = Spectra_x + CreateSpectra(XASHamiltonian, TXASx, psiList[j], {{"Emin",-10}, {"Emax",20}, {"NE",3500}, {"Gamma",1.0},XASRestrictions}) * exp(-(psiList[j] * Hamiltonian * psiList[j] - Egrd)/T)
   Spectra_z = Spectra_z + CreateSpectra(XASHamiltonian, TXASz, psiList[j], {{"Emin",-10}, {"Emax",20}, {"NE",3500}, {"Gamma",1.0},XASRestrictions}) * exp(-(psiList[j] * Hamiltonian * psiList[j] - Egrd)/T)
   Spectra_r = Spectra_r + CreateSpectra(XASHamiltonian, TXASr, psiList[j], {{"Emin",-10}, {"Emax",20}, {"NE",3500}, {"Gamma",1.0},XASRestrictions}) * exp(-(psiList[j] * Hamiltonian * psiList[j] - Egrd)/T)
   Spectra_l = Spectra_l + CreateSpectra(XASHamiltonian, TXASl, psiList[j], {{"Emin",-10}, {"Emax",20}, {"NE",3500}, {"Gamma",1.0},XASRestrictions }) * exp(-(psiList[j] * Hamiltonian * psiList[j] - Egrd)/T)

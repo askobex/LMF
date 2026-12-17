@@ -419,7 +419,8 @@ XASHamiltonian = XF0dd * OppF0_3d + XF2dd * OppF2_3d + XF4dd * OppF4_3d + tenDqF
 -- the calculation to the lowest 3 eigenstates.
 -- Increase Npsi until the Boltzmann tail and XMCD converge.
 -- number of possible many-body states in the initial configuration
-Npsi = math.fact(10) / (math.fact(nd) * math.fact(10-nd))
+-- Npsi = math.fact(10) / (math.fact(nd) * math.fact(10-nd))
+Npsi = 4
 -- Npsi=math.fact(14)/math.fact(nd)/math.fact(14-nd)
 -- in order to make sure we have a filling of 2 electrons we need to define some restrictions
 res3d = "000000 1111111111 0000000000"
